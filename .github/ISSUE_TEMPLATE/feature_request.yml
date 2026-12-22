@@ -1,0 +1,42 @@
+name: Feature request
+description: Something Kestrel should do, or do better.
+labels: ["feature", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the idea! If someone already [asked for it](../issues?q=is%3Aissue+is%3Aopen+label%3Afeature), give their request a 👍 instead: the most wanted ones come first.
+
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of feature is it?
+      options:
+        - WhatsApp has it, Kestrel doesn't
+        - WhatsApp has it, but it works differently in Kestrel
+        - New, WhatsApp doesn't have it either
+        - For AI agents and workflows
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do?
+      placeholder: I often need to ... but in Kestrel I have to ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: How should it work?
+      description: Where would you click, and what would you see? Pictures are welcome. Cover names, numbers and messages.
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: It isn't for bulk or cold messaging, or for reading other people's private data.
+          required: true

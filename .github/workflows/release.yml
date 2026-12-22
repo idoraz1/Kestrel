@@ -1,0 +1,122 @@
+name: Release
+
+# Push a tag like v0.2.0 (after setting that version in Cargo.toml and CHANGELOG.md) to test, build and
+# publish Kestrel-0.2.0-Setup.exe, Kestrel-0.2.0-Portable.zip and SHA256SUMS.txt as a GitHub release.
+# Installed copies find it by themselves within a few hours (src/update.rs).
+# Started by hand, it does everything except publishing.
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build and publish
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the version
+        id: ver
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          $v = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "(\d+\.\d+\.\d+)"').Groups[1].Value
+          if (-not $v) { throw 'Cargo.toml has no x.y.z version' }
+          if ($env:TAG -and $env:TAG -cne "v$v") { throw "The tag is $env:TAG but Cargo.toml says $v" }
+          $log = Get-Content CHANGELOG.md -Raw
+          $m = [regex]::Match($log, "(?ms)^## \[$([regex]::Escape($v))\][^\n]*\n(.*?)(?=^## \[|\z)")
+          if (-not $m.Success) { throw "CHANGELOG.md has no part for $v" }
+          $m.Groups[1].Value.Trim() + "`n`n---`n**Kestrel-$v-Setup.exe** installs Kestrel for you only (no admin rights) and keeps it up to date. Windows may warn about an unknown publisher, because Kestrel isn't code-signed yet: choose *More info → Run anyway*. You can compare the file with SHA256SUMS.txt first." | Set-Content notes.md -Encoding utf8
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: release-${{ hashFiles('Cargo.lock') }}
+          restore-keys: release-
+
+      - run: cargo test --release --locked
+      - run: cargo build --release --locked
+
+      - name: Setup, zip and checksums
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force dist/app | Out-Null
+          Copy-Item target/release/kestrel.exe dist/app/
+          Copy-Item LICENSE dist/app/LICENSE.txt
+          python tools/notices.py dist/app/THIRD-PARTY-NOTICES.txt
+          if ($LASTEXITCODE) { throw 'notices.py failed' }
+          $info = (Get-Item dist/app/kestrel.exe).VersionInfo
+          if ($info.ProductName -ne 'Kestrel' -or -not "$($info.FileVersion)".StartsWith($env:V)) { throw "kestrel.exe has no icon and version details ($($info.FileVersion))" }
+          $iscc = Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" -ErrorAction SilentlyContinue
+          if (-not $iscc) { choco install innosetup -y --no-progress | Out-Null; $iscc = Get-Item "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          & $iscc.FullName /Q "/DAppVersion=$env:V" installer/kestrel.iss
+          if ($LASTEXITCODE) { throw 'Inno Setup failed' }
+          Compress-Archive dist/app/* "dist/Kestrel-$env:V-Portable.zip"
+          Push-Location dist
+          $sums = Get-ChildItem Kestrel-* | ForEach-Object { "$((Get-FileHash $_.Name -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
+          ($sums -join "`n") + "`n" | Set-Content SHA256SUMS.txt -NoNewline
+          Get-Content SHA256SUMS.txt
+          Pop-Location
+
+      - name: Try the installer (install, install over it, uninstall)
+        env:
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $app = "$env:LOCALAPPDATA\Programs\Kestrel"
+          foreach ($round in 'install', 'update') {
+            $p = Start-Process "dist/Kestrel-$env:V-Setup.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', '/LOG=setup.log' -PassThru -Wait
+            if ($p.ExitCode) { Get-Content setup.log -Tail 40; throw "$round failed: $($p.ExitCode)" }
+            foreach ($f in 'kestrel.exe', 'install.ini', 'LICENSE.txt', 'THIRD-PARTY-NOTICES.txt') { if (-not (Test-Path "$app\$f")) { throw "$round left out $f" } }
+            $id = [regex]::Match((Get-Content src/update.rs -Raw), 'APP_ID: &str = "([0-9A-F-]+)"').Groups[1].Value
+            if (-not (Get-Content "$app\install.ini" -Raw).Contains($id)) { throw 'install.ini and src/update.rs disagree about the app id' }
+            $p = Start-Process "$app\kestrel.exe" '--version' -PassThru -Wait
+            if ($p.ExitCode) { throw "the installed kestrel.exe doesn't start: $($p.ExitCode)" }
+          }
+          Start-Process "$app\unins000.exe" '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait
+          for ($i = 0; $i -lt 40 -and (Test-Path "$app\kestrel.exe"); $i++) { Start-Sleep -Milliseconds 500 }
+          if (Test-Path "$app\kestrel.exe") { throw 'the uninstaller left kestrel.exe behind' }
+          'install, update and uninstall work'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kestrel-${{ steps.ver.outputs.version }}
+          path: |
+            dist/Kestrel-*
+            dist/SHA256SUMS.txt
+          retention-days: 7
+
+      # A draft first, so nobody's updater sees the release before all its files are there.
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.ver.outputs.version }}
+        run: |
+          gh release create "v$env:V" --draft --verify-tag --title "Kestrel $env:V" --notes-file notes.md (Get-Item "dist/Kestrel-$env:V-Setup.exe") (Get-Item "dist/Kestrel-$env:V-Portable.zip") (Get-Item dist/SHA256SUMS.txt)
+          if ($LASTEXITCODE) { throw 'could not create the release' }
+          gh release edit "v$env:V" --draft=false --latest
+          if ($LASTEXITCODE) { throw 'could not publish the release' }

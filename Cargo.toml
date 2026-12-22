@@ -1,0 +1,83 @@
+[package]
+name = "kestrel"
+version = "0.1.0"
+description = "Fast native WhatsApp desktop client with a built-in AI agent API (MCP, REST, WebSocket, webhooks)"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/idoraz1/Kestrel"
+readme = "README.md"
+publish = false
+
+[build-dependencies]
+# The icon and version details of kestrel.exe.
+winresource = { version = "0.1.34", default-features = false }
+
+[dependencies]
+anyhow = "1.0.105"
+axum = { version = "0.8.9", features = ["ws"] }
+chrono = "0.4.46"
+eframe = "0.38.1"
+egui = "0.38.1"
+# Color emoji (Segoe UI Emoji's COLR glyphs) instead of flat outlines.
+epaint = { version = "0.38.1", features = ["color_fonts"] }
+env_logger = "0.11.13"
+futures = "0.3.34"
+log = "0.4.35"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
+qrcode = "0.15.0"
+rfd = "0.15"
+rusqlite = { version = "0.43", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["full"] }
+unicode-bidi = "0.3.18"
+unicode-segmentation = "1"
+ureq = "3.6.0"
+sha2 = "0.11"
+# The agent token.
+getrandom = "0.4"
+notify-rust = "4"
+# "voip": WhatsApp's own call engine, for voice calls.
+whatsapp-rust = { version = "0.9", features = ["voip"] }
+async-channel = "2.5"
+# Emoji names, for searching them (":heart") and for the picker's categories.
+emojis = "0.9"
+# The main window's handle, for the unread badge on its taskbar button.
+raw-window-handle = "0.6"
+anthropic = "0.3"
+# Text on edited photos (already used by the font stack).
+ab_glyph = "0.2"
+# Voice notes: Ogg/Opus like WhatsApp's (libopus, built from source by opusic-sys).
+opus = "0.4"
+ogg = "0.9"
+# Stickers you make from a photo: lossy WebP like the phone's (libwebp, built from source).
+webp = { version = "0.3.1", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+# Which Windows this is, for bug reports.
+windows-version = "0.1.7"
+# Windows' own PDF engine, media player (audio, video frames) and microphone.
+windows = { version = "0.62", features = [
+    "Data_Pdf", "Foundation", "Storage", "Storage_Streams", "Storage_FileProperties",
+    "Media_Core", "Media_Playback", "Graphics_DirectX_Direct3D11",
+    "Win32_Foundation", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common",
+    "Win32_Media_Audio", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant",
+    "Win32_System_WinRT", "Win32_System_WinRT_Direct3D11", "Win32_Globalization",
+    # video calls, the camera and screen sharing
+    "Win32_Media_MediaFoundation", "Graphics", "Graphics_Capture", "Graphics_DirectX", "Win32_System_WinRT_Graphics_Capture",
+    "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_Devices_FunctionDiscovery", "Win32_UI_Shell_PropertiesSystem",
+    # unread badge on the taskbar button and the icon beside the clock
+    "Win32_UI_Shell", "Win32_System_LibraryLoader",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "abort"
+
+# epaint 0.38.1 with one change (search for KESTREL in it): letters that start on whole pixels
+# also take up whole pixels, which keeps the gaps even with "Sharper text" on.
+[patch.crates-io]
+epaint = { path = "vendor/epaint" }

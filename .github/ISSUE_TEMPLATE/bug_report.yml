@@ -1,0 +1,96 @@
+name: Bug report
+description: Something in Kestrel doesn't work, crashes or looks wrong.
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please search the [existing issues](../issues?q=is%3Aissue) first.
+
+        ⚠️ **Everyone can read this page.** Leave out phone numbers, names, messages, QR codes and your agent token, and cover them in screenshots.
+
+  - type: input
+    id: version
+    attributes:
+      label: Kestrel version
+      description: Settings → Help. "Report a bug" there fills this in for you.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: "Win + R → `winver` shows it."
+      placeholder: "Windows 11 (build 26100)"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      options:
+        - Setup (Kestrel-x.y.z-Setup.exe)
+        - Zip (Kestrel-x.y.z-Portable.zip)
+        - Built from source
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where does it happen?
+      options:
+        - Linking, connecting or syncing
+        - Chats and messages
+        - Photos, videos, files or voice notes
+        - Calls
+        - Groups, communities, channels or status
+        - Hebrew or Arabic text
+        - AI, flows or the board
+        - Agents (MCP, REST, WebSocket, webhooks)
+        - Notifications
+        - Installing or updating
+        - Speed or how it looks
+        - Something else
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a group
+        2. Right-click a message
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what did you expect?
+      description: A screenshot helps a lot. Cover names, numbers and messages.
+    validations:
+      required: true
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Lines from the log (optional)
+      description: |
+        `%APPDATA%\Kestrel\kestrel.log` covers the time since Kestrel last started. It can contain phone numbers and chat ids: paste only the lines around the problem, and remove those first. Never attach other files from that folder.
+      render: text
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I searched the existing issues, and this isn't a duplicate.
+          required: true
+        - label: There are no phone numbers, names, private messages or tokens in this report.
+          required: true

@@ -1,0 +1,17 @@
+/target/
+/dist/
+
+# Never publish a session, messages, settings or logs
+*.db
+*.db-wal
+*.db-shm
+*.log
+config.json
+desk.json
+flows.json
+flow_runs.json
+.env
+*.pem
+
+# This computer's own build settings (see CONTRIBUTING.md about CMake)
+/.cargo/
