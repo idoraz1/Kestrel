@@ -539,12 +539,13 @@ impl KestrelApp {
         let ready = matches!(s, crate::update::State::Ready { .. });
         let (mut go, mut later) = (false, false);
         Frame::new().fill(RAISED()).inner_margin(Margin::symmetric(14, 7)).show(ui, |ui| {
-            hrow(ui, |ui| {
-                label(ui, &tr(if ready { "Kestrel {v} is ready" } else { "Kestrel {v} is out" }).replace("{v}", v), 13.5, TEXT());
-                farrow(ui, |ui| {
-                    later = icon_button(ui, Icon::Close, tr("Later")).clicked();
-                    go = primary_button(ui, tr(if ready { "Restart" } else { "See" })).clicked();
-                });
+            // the buttons first, so a long text can't run under them
+            farrow(ui, |ui| {
+                later = icon_button(ui, Icon::Close, tr("Later")).clicked();
+                go = primary_button(ui, tr(if ready { "Restart" } else { "See" })).clicked();
+                ui.add_space(6.0);
+                let text = tr(if ready { "Kestrel {v} is ready" } else { "Kestrel {v} is out" }).replace("{v}", v);
+                hrow(ui, |ui| ui.add(egui::Label::new(truncated(ui.painter(), &text, FontId::proportional(13.5), TEXT(), ui.available_width()))));
             });
         });
         if later {
