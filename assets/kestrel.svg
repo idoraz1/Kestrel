@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><title>Kestrel</title>
+<rect width="512" height="512" rx="143" fill="#10242B"/>
+<path d="M132 92C80 92 92 134 92 176V204C92 240 82 256 48 256C82 256 92 272 92 308V336C92 378 80 420 132 420" fill="none" stroke="#00A884" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
+<g transform="translate(512 0) scale(-1 1)"><path d="M132 92C80 92 92 134 92 176V204C92 240 82 256 48 256C82 256 92 272 92 308V336C92 378 80 420 132 420" fill="none" stroke="#00A884" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/></g>
+<path transform="translate(249 257) rotate(-135) scale(0.93)" d="M-135 18C-135 -118 135 -118 135 18V40C135 51 126 60 115 60H66C55 60 46 51 46 40V22C46 2 34 -8 0 -8C-34 -8 -46 2 -46 22V40C-46 51 -55 60 -66 60H-115C-126 60 -135 51 -135 40Z" fill="#FFFFFF"/>
+</svg>

@@ -21,14 +21,7 @@ static TEXTS: OnceLock<[String; 2]> = OnceLock::new();
 const TRAY_MSG: u32 = WM_APP + 1;
 const SYNC_MSG: u32 = WM_APP + 2;
 
-const GREEN: [u8; 3] = [0x00, 0xA8, 0x84];
 const RED: [u8; 3] = [0xF1, 0x5C, 0x6D];
-
-fn inside_round_rect(x: f32, y: f32, n: f32, rad: f32) -> bool {
-    let dx = (rad - x).max(x - (n - rad)).max(0.0);
-    let dy = (rad - y).max(y - (n - rad)).max(0.0);
-    dx * dx + dy * dy <= rad * rad
-}
 
 /// 3x5 digits, one bit per pixel, for the badge ("+" is number 10).
 const DIGITS: [[u8; 5]; 11] = [
@@ -61,36 +54,50 @@ fn badge_pixels(n: usize, count: u32) -> Vec<u8> {
     px
 }
 
-/// Kestrel's mark (the green square with a diamond), with a red dot when something is unread.
+/// Kestrel's logo as `n` x `n` RGBA pixels, from the program's own icon file.
+pub fn mark(n: usize) -> Vec<u8> {
+    static PICS: OnceLock<Vec<image::RgbaImage>> = OnceLock::new();
+    let pics = PICS.get_or_init(|| {
+        let ico: &[u8] = include_bytes!("../assets/kestrel.ico");
+        let word = |at: usize| u32::from_le_bytes([ico[at], ico[at + 1], ico[at + 2], ico[at + 3]]) as usize;
+        // every size in the file is a PNG; tools/make_icon.py writes the smallest first
+        (0..ico[4] as usize)
+            .filter_map(|i| {
+                let (len, at) = (word(6 + 16 * i + 8), word(6 + 16 * i + 12));
+                image::load_from_memory(&ico[at..at + len]).ok().map(|p| p.to_rgba8())
+            })
+            .collect()
+    });
+    let Some(p) = pics.iter().find(|p| p.width() as usize >= n).or(pics.last()) else { return vec![0; n * n * 4] };
+    if p.width() as usize == n {
+        return p.as_raw().clone();
+    }
+    image::imageops::resize(p, n as u32, n as u32, image::imageops::FilterType::Lanczos3).into_raw()
+}
+
+/// The logo for the tray, with a red dot when something is unread.
 fn tray_pixels(n: usize, unread: bool) -> Vec<u8> {
-    let mut px = vec![0u8; n * n * 4];
-    let f = n as f32;
-    for y in 0..n {
-        for x in 0..n {
-            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
-            let mut c = None;
-            if inside_round_rect(fx, fy, f, f * 0.28) {
-                let d = (fx - f / 2.0).abs() + (fy - f / 2.0).abs();
-                c = Some(if d <= f * 0.27 { [0x0B, 0x14, 0x1A] } else { GREEN });
-            }
-            if unread {
-                let (dx, dy) = (fx - f * 0.74, fy - f * 0.74);
-                if (dx * dx + dy * dy).sqrt() <= f * 0.27 {
-                    c = Some(RED);
+    let mut px = mark(n);
+    if unread {
+        let f = n as f32;
+        for y in 0..n {
+            for x in 0..n {
+                let (dx, dy) = (x as f32 + 0.5 - f * 0.74, y as f32 + 0.5 - f * 0.74);
+                let on = (f * 0.26 + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
+                let p = &mut px[(y * n + x) * 4..(y * n + x) * 4 + 4];
+                for (a, b) in p.iter_mut().zip([RED[0], RED[1], RED[2], 255]) {
+                    *a = (*a as f32 + (b as f32 - *a as f32) * on).round() as u8;
                 }
-            }
-            if let Some(c) = c {
-                px[(y * n + x) * 4..(y * n + x) * 4 + 4].copy_from_slice(&[c[0], c[1], c[2], 255]);
             }
         }
     }
     px
 }
 
-/// The same mark for Kestrel's windows.
+/// The logo for Kestrel's windows.
 pub fn window_icon() -> std::sync::Arc<egui::IconData> {
     static ICON: OnceLock<std::sync::Arc<egui::IconData>> = OnceLock::new();
-    ICON.get_or_init(|| std::sync::Arc::new(egui::IconData { rgba: tray_pixels(64, false), width: 64, height: 64 })).clone()
+    ICON.get_or_init(|| std::sync::Arc::new(egui::IconData { rgba: mark(64), width: 64, height: 64 })).clone()
 }
 
 /// A Windows icon from RGBA pixels. The caller destroys it.
@@ -277,5 +284,12 @@ mod tests {
         // above nine it says "9+", so 10 and 250 look the same
         assert_eq!(badge_pixels(20, 10), badge_pixels(20, 250));
         assert_ne!(tray_pixels(32, true), tray_pixels(32, false));
+        // the logo: see-through corners, a white receiver in the middle, sizes that aren't in the file too
+        for n in [16, 32, 51, 256, 300] {
+            let px = mark(n);
+            assert_eq!(px.len(), n * n * 4);
+            assert_eq!(px[3], 0, "corner at {n}");
+            assert!(px.chunks(4).any(|p| p.iter().all(|c| *c > 240)), "receiver at {n}");
+        }
     }
 }

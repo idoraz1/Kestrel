@@ -24,6 +24,7 @@ Things to know:
 - Colours come from the palette functions at the top of `src/ui.rs`. Keep it simple, and add no accent colours.
 - An agent tool (`src/tools.rs`) must go through the agent mode and the send limit, and appear in the activity log.
 - Tests and screenshots use made-up people and numbers.
+- The logo is drawn by `tools/make_icon.py`. Change it there and run it; the app, the installer and the README use the files it writes.
 - `vendor/epaint` is egui's epaint 0.38.1 with one change, marked `KESTREL`. When egui is updated, copy the new version there and make that change again.
 
 By sending a change you agree that it's published under the [GNU GPL v3](LICENSE), like the rest of Kestrel.

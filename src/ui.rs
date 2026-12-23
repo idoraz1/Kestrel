@@ -5980,15 +5980,21 @@ fn last_seen_label(ts: i64) -> String {
     }
 }
 
+/// Kestrel's logo, drawn for exactly this many pixels so that it's sharp at every size.
 fn logo(p: &Painter, r: Rect) {
-    p.rect_filled(r, r.width() * 0.28, ACCENT());
-    let c = r.center();
-    let k = r.width() * 0.26;
-    p.add(egui::Shape::convex_polygon(
-        vec![Pos2::new(c.x - k, c.y), Pos2::new(c.x, c.y - k), Pos2::new(c.x + k, c.y), Pos2::new(c.x, c.y + k)],
-        ON_ACCENT(),
-        Stroke::NONE,
-    ));
+    let ppp = p.ctx().pixels_per_point();
+    let n = (r.width() * ppp).round().max(1.0) as usize;
+    let key = uid(("logo", n));
+    let kept = p.ctx().data(|d| d.get_temp::<egui::TextureHandle>(key));
+    let t = kept.unwrap_or_else(|| {
+        let img = egui::ColorImage::from_rgba_unmultiplied([n, n], &crate::shell::mark(n));
+        let t = p.ctx().load_texture(format!("logo{n}"), img, egui::TextureOptions::LINEAR);
+        p.ctx().data_mut(|d| d.insert_temp(key, t.clone()));
+        t
+    });
+    let at = Pos2::new((r.min.x * ppp).round() / ppp, (r.min.y * ppp).round() / ppp);
+    let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+    p.image(t.id(), Rect::from_min_size(at, Vec2::splat(n as f32 / ppp)), uv, Color32::WHITE);
 }
 
 fn paint_avatar(p: &Painter, center: Pos2, r: f32, name: &str, jid: &str, photo: Option<&egui::TextureHandle>) {

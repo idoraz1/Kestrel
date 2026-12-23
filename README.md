@@ -1,4 +1,4 @@
-<img src="assets/kestrel.png" width="72" align="left" alt="">
+<img src="assets/kestrel.svg" width="72" align="left" alt="">
 
 # Kestrel
 
