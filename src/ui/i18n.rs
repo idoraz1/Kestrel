@@ -1510,6 +1510,14 @@ fn hebrew(en: &str) -> Option<&'static str> {
         "Every agent and workflow you connected stops working until you give it the new one." => "כל הסוכנים והתהליכים שחיברת יפסיקו לעבוד עד שיקבלו את האסימון החדש.",
         "The old token no longer works" => "האסימון הישן כבר לא עובד",
         "If someone else may have seen this one" => "אם ייתכן שמישהו אחר ראה את הנוכחי",
+        // flows, message boxes, quick replies, notes and the board
+        "Double-click" => "לחיצה כפולה",
+        "Reply to a message" => "תשובה להודעה",
+        "Choose the message to reply to" => "בחירת ההודעה שעונים לה",
+        "Shift click" => "לחיצה עם Shift",
+        "Select a row of messages" => "בחירת רצף של הודעות",
+        // flows, message boxes, quick replies, notes and the board
+        "This message isn't on this computer" => "ההודעה הזאת לא נמצאת במחשב הזה",
         _ => return None,
     })
 }

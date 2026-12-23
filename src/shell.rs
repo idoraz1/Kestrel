@@ -3,9 +3,10 @@
 
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, WAIT_ABANDONED, WAIT_EVENT, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::Threading::{CreateEventW, CreateMutexW, INFINITE, ResetEvent, SetEvent, WaitForMultipleObjects, WaitForSingleObject};
 use windows::Win32::UI::Shell::{ITaskbarList3, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW, TaskbarList};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, PCWSTR, w};
@@ -135,8 +136,7 @@ pub fn set_badge(hwnd: isize, count: u32, text: &str) {
 }
 
 /// Show (or take away) the icon beside the clock. `texts`: "Open Kestrel" and "Quit".
-pub fn tray(on: bool, ctx: &egui::Context, texts: [&str; 2]) {
-    let _ = UI.set(ctx.clone());
+pub fn tray(on: bool, texts: [&str; 2]) {
     let _ = TEXTS.set(texts.map(str::to_string));
     let now = TRAY.load(Ordering::Relaxed);
     if on && now == 0 {
@@ -170,6 +170,11 @@ pub fn set_unread(count: u32) {
             let _ = PostMessageW(Some(HWND(h as usize as _)), SYNC_MSG, WPARAM(0), LPARAM(0));
         }
     }
+}
+
+/// The window that gets woken when something is asked of it.
+pub fn window(ctx: &egui::Context) {
+    UI.get_or_init(|| ctx.clone());
 }
 
 fn ask(what: &AtomicBool) {
@@ -260,8 +265,80 @@ unsafe extern "system" fn tray_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     LRESULT(0)
 }
 
+/// What happens when Kestrel is opened and one may already be running on the same data folder.
+/// Two would share one WhatsApp connection and keep cutting each other off.
+#[derive(Debug, PartialEq)]
+pub enum Start {
+    /// There's no other: go on.
+    First,
+    /// Another one is open, and its window has come forward.
+    Open,
+    /// Another one is running, but has no window (`--headless`) or doesn't answer.
+    Silent,
+}
+
+/// Set while closing: a start that comes now waits for this one to be gone, and then goes on.
+static LEAVING: AtomicBool = AtomicBool::new(false);
+
+/// `window`: this one has a window, which the next start brings forward.
+pub fn only_one(data_dir: &std::path::Path, window: bool) -> Start {
+    let dir = std::fs::canonicalize(data_dir).unwrap_or(data_dir.to_path_buf());
+    // FNV-1a: names of Windows' objects can't hold a path
+    let key = dir.to_string_lossy().to_lowercase().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
+    // if Windows won't make the objects, better two Kestrels than none
+    start_as(&format!("{key:016x}"), window, 6000, || ask(&SHOW)).unwrap_or(Start::First)
+}
+
+fn start_as(key: &str, window: bool, wait_ms: u32, come_forward: impl Fn() + Send + 'static) -> windows::core::Result<Start> {
+    let name = |what: &str| HSTRING::from(format!("Local\\Kestrel-{what}-{key}"));
+    let mine = |w: WAIT_EVENT| w == WAIT_OBJECT_0 || w == WAIT_ABANDONED;
+    // SAFETY: plain kernel objects. They stay open until the process ends, which is also what
+    // gives them up when Kestrel crashes.
+    unsafe {
+        let one = CreateMutexW(None, false, &name("one"))?;
+        let show = CreateEventW(None, false, false, &name("show"))?;
+        let seen = CreateEventW(None, false, false, &name("seen"))?;
+        if !mine(WaitForSingleObject(one, 0)) {
+            if window {
+                let _ = ResetEvent(seen);
+                // you opened this one, so it may let the other one's window come to the front
+                let _ = AllowSetForegroundWindow(ASFW_ANY);
+                let _ = SetEvent(show);
+            }
+            let w = WaitForMultipleObjects(&[one, seen], false, wait_ms);
+            if w.0 == WAIT_OBJECT_0.0 + 1 {
+                return Ok(Start::Open);
+            }
+            if !mine(w) {
+                return Ok(Start::Silent);
+            }
+            // the other one was just closing
+            let _ = ResetEvent(show);
+        }
+        if window {
+            let (show, seen) = (show.0 as usize, seen.0 as usize);
+            std::thread::spawn(move || {
+                while WaitForSingleObject(HANDLE(show as _), INFINITE) == WAIT_OBJECT_0 && !LEAVING.load(Ordering::Relaxed) {
+                    come_forward();
+                    let _ = SetEvent(HANDLE(seen as _));
+                }
+            });
+        }
+    }
+    Ok(Start::First)
+}
+
+/// A plain Windows message, for when there's no window of our own to say it in.
+pub fn say(text: &str) {
+    // SAFETY: both texts outlive the call, which returns when the message is closed.
+    unsafe {
+        MessageBoxW(None, &HSTRING::from(text), w!("Kestrel"), MB_OK | MB_ICONINFORMATION);
+    }
+}
+
 /// Before the app exits: Windows would keep showing the icon until the mouse passes over it.
 pub fn leave() {
+    LEAVING.store(true, Ordering::Relaxed);
     let h = TRAY.swap(0, Ordering::Relaxed);
     if h > 1 {
         put(HWND(h as usize as _), NIM_DELETE);
@@ -271,6 +348,41 @@ pub fn leave() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_second_start_brings_the_first_forward() {
+        use std::sync::{Arc, mpsc};
+        let key = format!("test-{}", std::process::id());
+        let start = |key: &str, window: bool, wait: u32, shown: &Arc<AtomicU32>| {
+            let (key, shown) = (key.to_string(), shown.clone());
+            start_as(&key, window, wait, move || {
+                shown.fetch_add(1, Ordering::Relaxed);
+            })
+            .unwrap()
+        };
+        let shown = Arc::new(AtomicU32::new(0));
+        // each start on its own thread: Windows counts who holds it by thread
+        let (ready, is_ready) = mpsc::channel();
+        let (close, closing) = mpsc::channel::<()>();
+        let (k, s) = (key.clone(), shown.clone());
+        let first = std::thread::spawn(move || {
+            ready.send(start(&k, true, 0, &s)).unwrap();
+            let _ = closing.recv();
+        });
+        assert_eq!(is_ready.recv().unwrap(), Start::First);
+        assert_eq!(start(&key, true, 5000, &shown), Start::Open);
+        assert_eq!(start(&key, true, 5000, &shown), Start::Open);
+        assert_eq!(shown.load(Ordering::Relaxed), 2, "both asked the first one to come forward");
+        // without a window of its own it only looks
+        assert_eq!(start(&key, false, 50, &shown), Start::Silent);
+        assert_eq!(shown.load(Ordering::Relaxed), 2);
+        // another data folder is another Kestrel
+        assert_eq!(start(&format!("{key}-b"), false, 0, &shown), Start::First);
+        // the first one ends: the next start goes on
+        drop(close);
+        first.join().unwrap();
+        assert_eq!(start(&key, false, 5000, &shown), Start::First);
+    }
 
     #[test]
     fn badges_are_a_round_disc_with_a_number() {

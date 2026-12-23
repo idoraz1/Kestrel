@@ -45,8 +45,12 @@ pub(super) enum ToMain {
     Chat(String),
     /// Show another part of Kestrel.
     Show { view: View, section: u8, rule: Option<crate::automation::Rule> },
-    /// The window closed with this text still unsent.
-    Draft(String, String),
+    /// The window closed with this text still unsent, or with a message picked to answer.
+    Draft(String, String, Option<Box<Message>>),
+    /// Show this message of another chat.
+    Message(String, String),
+    /// "Reply privately": answer this message in that person's chat.
+    Answer(String, Box<Message>),
 }
 
 static TO_MAIN: Mutex<Vec<ToMain>> = Mutex::new(Vec::new());
@@ -92,6 +96,11 @@ impl KestrelApp {
 
     /// Open a chat in its own window, or bring that window forward.
     pub(super) fn open_window(&mut self, jid: &str) {
+        self.open_window_with(jid, None);
+    }
+
+    /// `answer`: a message from another chat to answer there.
+    pub(super) fn open_window_with(&mut self, jid: &str, answer: Option<Message>) {
         if self.solo.is_some() || chanui::is_channel(jid) {
             return;
         }
@@ -102,6 +111,9 @@ impl KestrelApp {
             if let (Some(m), Ok(mut app)) = (self.jump_to.take(), w.app.lock()) {
                 app.jump_to = Some(m);
             }
+            if let (Some(q), Ok(mut app)) = (answer, w.app.lock()) {
+                app.reply_to = Some(q);
+            }
             self.egui_ctx.request_repaint_of(w.id);
             return;
         }
@@ -109,7 +121,7 @@ impl KestrelApp {
         if self.selected.as_deref() == Some(jid) {
             self.close_chat();
         }
-        let draft = self.drafts.remove(jid);
+        let (draft, reply) = (self.drafts.remove(jid), self.replies.remove(jid));
         self.window_count += 1;
         let n = self.window_count;
         let id = ViewportId::from_hash_of(("chat-window", n));
@@ -121,6 +133,7 @@ impl KestrelApp {
         app.chats = self.core.store.get_chat(jid).ok().flatten().into_iter().collect();
         app.open_chat(jid.to_string());
         app.composer = draft.unwrap_or_default();
+        app.reply_to = answer.or(reply);
         let at = self.egui_ctx.input(|i| i.viewport().outer_rect).map(|r| r.min + Vec2::splat(60.0 + 30.0 * (self.windows.len() % 8) as f32));
         note(jid, Some(false));
         self.windows.push(ChatWindow { id, jid: jid.to_string(), title: self.core.display_name(jid), app: Arc::new(Mutex::new(app)), closed: Default::default(), at });
@@ -144,8 +157,21 @@ impl KestrelApp {
                         self.ai.rule_edit = rule;
                     }
                 }
-                ToMain::Draft(j, text) => {
-                    self.drafts.insert(j, text);
+                ToMain::Draft(j, text, reply) => {
+                    if let Some(q) = reply {
+                        self.replies.insert(j.clone(), *q);
+                    }
+                    if !text.trim().is_empty() {
+                        self.drafts.insert(j, text);
+                    }
+                }
+                ToMain::Message(j, id) => {
+                    self.view = View::Chats;
+                    self.go_to(j, id);
+                }
+                ToMain::Answer(j, q) => {
+                    self.view = View::Chats;
+                    self.answer_in(j, *q);
                 }
             }
         }
@@ -262,10 +288,9 @@ impl KestrelApp {
         self.cancel_recording();
         self.camera = None;
         self.keep_note();
-        if let Some(jid) = self.selected.take() {
-            let d = std::mem::take(&mut self.composer);
-            if !d.trim().is_empty() {
-                self.to_main(ToMain::Draft(jid, d));
+        if let Some((jid, text, reply)) = self.put_down() {
+            if !text.is_empty() || reply.is_some() {
+                self.to_main(ToMain::Draft(jid, text, reply.map(Box::new)));
             }
         }
     }

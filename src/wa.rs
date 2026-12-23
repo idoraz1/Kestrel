@@ -24,6 +24,8 @@ pub struct SendOpts {
     pub waveform: Vec<u8>,
     /// A photo sent as a sticker (made into a 512×512 WebP first).
     pub sticker: bool,
+    /// The message this answers.
+    pub quote: Option<Box<StoredMessage>>,
 }
 
 /// WhatsApp's "New sticker": the photo fitted into a transparent 512×512
@@ -51,6 +53,9 @@ pub struct WaHandle {
     pub(crate) following: std::sync::Mutex<std::collections::HashMap<String, usize>>,
     /// People whose own chat was opened: followed until Kestrel closes.
     pub(crate) keeping: std::sync::Mutex<std::collections::HashSet<String>>,
+    /// Tests send here instead of to WhatsApp.
+    #[cfg(test)]
+    pub(crate) outbox: std::sync::Mutex<Vec<(String, wa::Message)>>,
 }
 
 pub(crate) fn parse_jid(s: &str) -> Result<Jid> {
@@ -97,6 +102,11 @@ impl WaHandle {
 
     /// Send any message and store our own copy (sent messages don't come back as events).
     pub async fn send_message(&self, core: &Core, jid: &str, message: wa::Message) -> Result<String> {
+        #[cfg(test)]
+        if let Ok(mut out) = self.outbox.lock() {
+            out.push((jid.to_string(), message.clone()));
+            return Ok(format!("TEST{}", out.len()));
+        }
         let client = self.client()?;
         let to = parse_jid(jid)?;
         let res = client.send_message(to, message.clone()).await.map_err(|e| anyhow!("send failed: {e}"))?;
@@ -108,12 +118,14 @@ impl WaHandle {
 
     /// Reply to `quoted` with text.
     pub async fn reply(&self, core: &Core, quoted: &StoredMessage, text: &str) -> Result<String> {
-        self.reply_to(core, quoted, &quoted.chat_jid.clone(), text).await
+        self.reply_to(core, quoted, &quoted.chat_jid.clone(), text, &[]).await
     }
 
     /// Reply to `quoted` in chat `to` (another chat = "reply privately", or a status reply).
-    pub async fn reply_to(&self, core: &Core, quoted: &StoredMessage, to: &str, text: &str) -> Result<String> {
-        let ctx = self.quote_context(quoted, to)?;
+    /// `mentions`: the people whose "@number" is in the text.
+    pub async fn reply_to(&self, core: &Core, quoted: &StoredMessage, to: &str, text: &str, mentions: &[String]) -> Result<String> {
+        let mut ctx = self.quote_context(quoted, to)?;
+        ctx.mentioned_jid = mentions.to_vec();
         let mut ext = wa::message::ExtendedTextMessage::default();
         ext.text = Some(text.to_string());
         ext.context_info = MessageField::some(ctx);
@@ -124,11 +136,10 @@ impl WaHandle {
 
     /// What marks a message as an answer to `quoted`, when it's sent to `to`.
     pub(crate) fn quote_context(&self, quoted: &StoredMessage, to: &str) -> Result<wa::ContextInfo> {
-        let client = self.client()?;
         let chat = parse_jid(&quoted.chat_jid)?;
         let target = parse_jid(to)?;
         let author: Jid = if quoted.from_me {
-            client.pn().map(|j| j.to_non_ad()).ok_or_else(|| anyhow!("own number unknown"))?
+            self.client()?.pn().map(|j| j.to_non_ad()).ok_or_else(|| anyhow!("own number unknown"))?
         } else if quoted.chat_jid.ends_with("@g.us") || quoted.chat_jid.ends_with("@broadcast") {
             parse_jid(&quoted.sender)?
         } else {
@@ -426,7 +437,9 @@ impl WaHandle {
     }
 
     /// Send a file from disk: photos and videos as media, everything else as a document.
-    pub async fn send_file(&self, core: &Core, jid: &str, path: &std::path::Path, caption: &str, opts: SendOpts) -> Result<String> {
+    pub async fn send_file(&self, core: &Core, jid: &str, path: &std::path::Path, caption: &str, mut opts: SendOpts) -> Result<String> {
+        // first of all: if the message it answers can't be quoted, nothing is uploaded for nothing
+        let quote = opts.quote.take().map(|q| self.quote_context(&q, jid)).transpose()?;
         // A sticker is made from the photo first, and that WebP is what's sent and kept.
         let made;
         let path = if opts.sticker {
@@ -441,7 +454,10 @@ impl WaHandle {
             path
         };
         let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        let msg = self.media_message(path, caption, opts).await?;
+        let mut msg = self.media_message(path, caption, opts).await?;
+        if let Some(ctx) = quote {
+            msg.set_context_info(ctx);
+        }
         let id = self.send_message(core, jid, msg).await?;
         // Keep the original next to the others so it opens without a download.
         if let Ok(Some(stored)) = core.store.find_message(jid, &id) {
@@ -1634,6 +1650,47 @@ fn summarize(msg: &wa::Message) -> Option<(&'static str, String)> {
 
 #[cfg(test)]
 mod tests {
+    /// An answer goes to the chat it was written in. "Reply privately" once posted in the group.
+    #[test]
+    fn answers_go_where_they_were_written() {
+        use super::wa;
+        use crate::core::{Actor, Core};
+        use whatsapp_rust::proto_helpers::MessageExt as _;
+        let dir = std::env::temp_dir().join(format!("kestrel-answers-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let core = Core::new(dir.clone(), rt.handle().clone()).unwrap();
+        let (group, dana) = ("120363000000009@g.us", "972500000001@s.whatsapp.net");
+        let row = crate::store::NewMessage { chat_jid: group, id: "Q1", sender: dana, sender_name: "Dana", from_me: false, ts: 1_760_000_000, kind: "text", text: "who's coming?", raw: &[], quoted_id: "", quoted_text: "", quoted_sender: "", forwarded: false, status: 0 };
+        core.store.insert_messages(&[row], false).unwrap();
+        let q = core.message(group, "Q1").unwrap();
+        rt.block_on(async {
+            core.answer(dana, &q, "only between us", &[]).await.unwrap();
+            core.answer(group, &q, "me and @972500000001", &[dana.to_string()]).await.unwrap();
+            core.send_text_reply(Actor::Human, group, "an agent's way", Some("Q1")).await.unwrap();
+        });
+        let sent = core.wa.outbox.lock().unwrap().clone();
+        let ctx = |m: &wa::Message| m.extended_text_message.as_option().and_then(|t| t.context_info.as_option()).cloned().unwrap();
+        assert_eq!(sent.iter().map(|(to, _)| to.as_str()).collect::<Vec<_>>(), [dana, group, group]);
+        assert!(sent.iter().all(|(_, m)| ctx(m).stanza_id.as_deref() == Some("Q1") && ctx(m).participant.as_deref() == Some(dana)));
+        // the private one says which chat the quoted message is from; an answer keeps its mentions
+        assert_eq!(ctx(&sent[0].1).remote_jid.as_deref(), Some(group));
+        assert_eq!(ctx(&sent[1].1).remote_jid, None);
+        assert_eq!(ctx(&sent[1].1).mentioned_jid, [dana]);
+        // voice messages, photos, videos, files and stickers can carry an answer too
+        let mut kinds = vec![wa::Message::default(); 5];
+        kinds[0].audio_message = super::MessageField::some(Default::default());
+        kinds[1].image_message = super::MessageField::some(Default::default());
+        kinds[2].video_message = super::MessageField::some(Default::default());
+        kinds[3].document_message = super::MessageField::some(Default::default());
+        kinds[4].sticker_message = super::MessageField::some(Default::default());
+        for m in &mut kinds {
+            assert!(m.set_context_info(core.wa.quote_context(&q, group).unwrap()));
+        }
+        drop(core);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn favorites_are_written_the_way_the_phone_has_them() {
         use super::with_favorite;

@@ -697,6 +697,7 @@ impl KestrelApp {
         let Some(rec) = self.av.recorder.take() else { return };
         let Some(jid) = self.selected.clone() else { return };
         self.av.sending_voice = true;
+        let quote = self.reply_to.take().map(Box::new);
         let core = self.core.clone();
         let dir = self.core.data_dir.join("outgoing");
         self.task(
@@ -713,7 +714,7 @@ impl KestrelApp {
                     Ok((path, (pcm.len() as f32 / av::RATE as f32).round() as u32, av::waveform(&pcm)))
                 })
                 .await??;
-                let opts = crate::wa::SendOpts { voice: true, seconds: secs, waveform: wf, ..Default::default() };
+                let opts = crate::wa::SendOpts { voice: true, seconds: secs, waveform: wf, quote, ..Default::default() };
                 core.send_file_opts(Actor::Human, &jid, &path, "", opts).await
             },
             |app, _id| app.av.sending_voice = false,

@@ -553,6 +553,8 @@ impl KestrelApp {
                 .collect();
             let (core, j, out) = (self.core.clone(), jid.to_string(), self.core.data_dir.join("outgoing"));
             let (hd, sticker) = (sm.hd, sm.sticker);
+            // of several, the first one is the answer
+            let mut quote = self.reply_to.take().map(Box::new);
             self.spawn(async move {
                 for (path, caption, edits) in jobs {
                     let path = match edits {
@@ -562,7 +564,7 @@ impl KestrelApp {
                         }
                         None => path,
                     };
-                    core.send_file_opts(Actor::Human, &j, &path, &caption, crate::wa::SendOpts { hd, sticker, ..Default::default() }).await?;
+                    core.send_file_opts(Actor::Human, &j, &path, &caption, crate::wa::SendOpts { hd, sticker, quote: quote.take(), ..Default::default() }).await?;
                 }
                 Ok(())
             });

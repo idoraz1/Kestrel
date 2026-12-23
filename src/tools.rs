@@ -118,7 +118,8 @@ pub fn definitions() -> Value {
             "base64": {"type": "string"}, "filename": {"type": "string"},
             "caption": {"type": "string"},
             "hd": {"type": "boolean", "description": "Photos in HD quality"},
-            "as_sticker": {"type": "boolean", "description": "Send a photo as a sticker (made into a 512x512 WebP; no caption)"}
+            "as_sticker": {"type": "boolean", "description": "Send a photo as a sticker (made into a 512x512 WebP; no caption)"},
+            "reply_to": {"type": "string", "description": "Message id in that chat to reply to"}
         }), &["to"], &act),
         t("send_poll", "Send a poll.", json!({
             "to": chat, "question": {"type": "string"}, "options": list_of("2 to 12 options"),
@@ -437,7 +438,10 @@ pub async fn call(core: &Arc<Core>, actor: &Actor, name: &str, args: &Value) -> 
             } else {
                 core.agent_send_gate(&actor, "send a message with mentions")?;
                 let jids: Vec<String> = mentions.iter().map(|m| core.resolve_recipient(m)).collect::<Result<_>>()?;
-                let id = core.wa.send_with_mentions(core, &to, text, &jids).await?;
+                let id = match s(args, "reply_to") {
+                    Some(q) => core.wa.reply_to(core, &core.message(&to, q)?, &to, text, &jids).await?,
+                    None => core.wa.send_with_mentions(core, &to, text, &jids).await?,
+                };
                 core.audit(&actor, "send", &format!("to {}: {}", core.display_name(&to), crate::core::clip(text)));
                 json!({"Sent": {"id": id, "to": to}})
             }
@@ -445,7 +449,7 @@ pub async fn call(core: &Arc<Core>, actor: &Actor, name: &str, args: &Value) -> 
         "send_file" => {
             let to = chat("to")?;
             let path = file_arg(core, args)?;
-            let opts = crate::wa::SendOpts { hd: b(args, "hd", core.cfg().hd_photos), sticker: b(args, "as_sticker", false), ..Default::default() };
+            let opts = crate::wa::SendOpts { hd: b(args, "hd", core.cfg().hd_photos), sticker: b(args, "as_sticker", false), quote: s(args, "reply_to").map(|q| core.message(&to, q)).transpose()?.map(Box::new), ..Default::default() };
             json!({"id": core.send_file_opts(actor, &to, &path, s(args, "caption").unwrap_or(""), opts).await?})
         }
         "send_poll" => {

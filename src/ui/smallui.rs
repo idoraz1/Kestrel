@@ -675,11 +675,20 @@ impl KestrelApp {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         use std::sync::atomic::Ordering;
         let shot = cfg!(debug_assertions) && std::env::var_os("KESTREL_SHOT").is_some();
+        crate::shell::window(ctx);
+        if crate::shell::SHOW.swap(false, Ordering::Relaxed) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            // (a test's window, off the screen, must not take the keyboard)
+            if !shot {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+        }
         if shot {
             return;
         }
         let cfg = self.core.cfg();
-        crate::shell::tray(cfg.tray, ctx, [tr("Open Kestrel"), tr("Quit")]);
+        crate::shell::tray(cfg.tray, [tr("Open Kestrel"), tr("Quit")]);
         let n = self.total_unread.max(0);
         if self.small.shown_unread != Some(n) {
             self.small.shown_unread = Some(n);
@@ -692,11 +701,6 @@ impl KestrelApp {
         if crate::shell::QUIT.swap(false, Ordering::Relaxed) {
             self.quitting = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-        }
-        if crate::shell::SHOW.swap(false, Ordering::Relaxed) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
         // Closing the window leaves Kestrel beside the clock when you asked for that.
         if ctx.input(|i| i.viewport().close_requested()) && cfg.tray && !self.quitting {

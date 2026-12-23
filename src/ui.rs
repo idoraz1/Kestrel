@@ -122,6 +122,8 @@ thread_local! {
     /// Which window is being drawn (0: the main one), so fixed widget ids
     /// don't clash when a chat is open in its own window.
     static WINDOW: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Some text of the message being drawn was double-clicked.
+    static TWICE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// A fixed widget id, unique to the window being drawn.
@@ -283,10 +285,14 @@ pub struct KestrelApp {
     history_limit: usize,
     composer: String,
     drafts: HashMap<String, String>,
+    /// The message each chat's unsent answer is to.
+    replies: HashMap<String, Message>,
     typing: HashMap<String, (String, Instant)>,
     reply_to: Option<Message>,
     editing: Option<Message>,
     jump_to: Option<String>,
+    /// Where you were when you followed a quote: the arrow down goes back there first.
+    came_from: Option<String>,
 
     media: MediaCache,
     viewer: Option<Message>,
@@ -328,6 +334,8 @@ pub struct KestrelApp {
     focus_chat_search: bool,
     selecting: bool,
     picked_msgs: Vec<Message>,
+    /// The message picked last: Shift+click picks everything from there.
+    pick_from: Option<String>,
     picked_chats: Option<Vec<String>>,
     /// (chat, the first message that was unread when it was opened, how many there were)
     unread_marker: Option<(String, String, i64)>,
@@ -459,10 +467,12 @@ impl KestrelApp {
             history_limit: 200,
             composer: String::new(),
             drafts: HashMap::new(),
+            replies: HashMap::new(),
             typing: HashMap::new(),
             reply_to: None,
             editing: None,
             jump_to: None,
+            came_from: None,
             media: MediaCache::new(),
             viewer: None,
             forward: None,
@@ -493,6 +503,7 @@ impl KestrelApp {
             focus_chat_search: false,
             selecting: false,
             picked_msgs: Vec::new(),
+            pick_from: None,
             picked_chats: None,
             unread_marker: None,
             scroll: ChatScroll::default(),
@@ -856,15 +867,10 @@ impl KestrelApp {
         }
         self.cancel_recording();
         self.clear_marks(&jid);
-        if let Some(prev) = self.selected.take() {
-            let d = std::mem::take(&mut self.composer);
-            if d.trim().is_empty() {
-                self.drafts.remove(&prev);
-            } else {
-                self.drafts.insert(prev, d);
-            }
-        }
+        self.put_away();
         self.composer = self.drafts.remove(&jid).unwrap_or_default();
+        self.reply_to = self.replies.remove(&jid);
+        self.came_from = None;
         // from the store: the list may be filtered, or not up to date yet
         let unread = self.core.store.get_chat(&jid).ok().flatten().map(|c| c.unread).unwrap_or(0);
         self.selecting = false;
@@ -887,8 +893,6 @@ impl KestrelApp {
         }
         self.load_group(&jid, false);
         self.selected = Some(jid);
-        self.reply_to = None;
-        self.editing = None;
         if self.view != View::Starred && !channel {
             self.view = View::Chats;
         }
@@ -955,16 +959,84 @@ impl KestrelApp {
         self.spawn(async move { core.set_favorite(Actor::Human, &j, on).await });
     }
 
-    fn close_chat(&mut self) {
-        if let Some(prev) = self.selected.take() {
-            let d = std::mem::take(&mut self.composer);
-            if !d.trim().is_empty() {
-                self.drafts.insert(prev, d);
-            }
+    /// Leave the open chat: which one it was, what was being written in it and what that answers.
+    fn put_down(&mut self) -> Option<(String, String, Option<Message>)> {
+        let jid = self.selected.take()?;
+        let text = std::mem::take(&mut self.composer);
+        // a message that was being corrected isn't a draft
+        let text = if self.editing.take().is_some() || text.trim().is_empty() { String::new() } else { text };
+        Some((jid, text, self.reply_to.take()))
+    }
+
+    /// The same, kept for when the chat is opened again.
+    fn put_away(&mut self) {
+        let Some((jid, text, reply)) = self.put_down() else { return };
+        if let Some(q) = reply {
+            self.replies.insert(jid.clone(), q);
         }
+        if !text.is_empty() {
+            self.drafts.insert(jid, text);
+        }
+    }
+
+    /// "Reply privately": answer in that person's own chat, in whichever window it is. The
+    /// message must never stay behind in the group's.
+    fn answer_in(&mut self, jid: String, q: Message) {
+        if self.solo.as_ref().is_some_and(|s| *s != jid) {
+            return self.to_main(windows::ToMain::Answer(jid, Box::new(q)));
+        }
+        if self.windows.iter().any(|w| w.is(&jid)) {
+            return self.open_window_with(&jid, Some(q));
+        }
+        self.open_chat(jid);
+        self.reply_to = Some(q);
+        self.egui_ctx.memory_mut(|mem| mem.request_focus(uid(COMPOSER)));
+    }
+
+    /// Show a message of another chat, in whichever window that chat is.
+    fn go_to(&mut self, jid: String, id: String) {
+        if self.solo.as_ref().is_some_and(|s| *s != jid) {
+            return self.to_main(windows::ToMain::Message(jid, id));
+        }
+        if self.windows.iter().any(|w| w.is(&jid)) {
+            self.jump_to = Some(id);
+            return self.open_window(&jid);
+        }
+        self.open_chat(jid);
+        self.jump_to = Some(id);
+    }
+
+    /// Whether this message can be answered in its own chat.
+    fn can_answer(&self, m: &Message) -> bool {
+        !m.deleted
+            && m.kind != "system"
+            && !self.selecting
+            && !chanui::is_channel(&m.chat_jid)
+            && !self.groups.get(&m.chat_jid).is_some_and(|g| g.announce && !g.i_am_admin)
+            && !self.chats.iter().any(|c| c.jid == m.chat_jid && c.blocked)
+    }
+
+    /// Ctrl+Up and Ctrl+Down: which message to answer, without the mouse.
+    fn step_reply(&mut self, back: bool) {
+        let list: Vec<&Message> = self.messages.iter().filter(|m| self.can_answer(m)).collect();
+        let at = self.reply_to.as_ref().and_then(|q| list.iter().position(|m| m.id == q.id));
+        let next = match (at, back) {
+            (None, false) => return,
+            (None, true) => list.len().checked_sub(1),
+            (Some(i), true) => Some(i.saturating_sub(1)),
+            (Some(i), false) => Some(i + 1).filter(|i| *i < list.len()),
+        };
+        let next = next.map(|i| list[i].clone());
+        match &next {
+            Some(m) => self.jump_to = Some(m.id.clone()),
+            None => self.scroll_bottom = true,
+        }
+        self.reply_to = next;
+    }
+
+    fn close_chat(&mut self) {
+        self.put_away();
         self.messages.clear();
-        self.reply_to = None;
-        self.editing = None;
         self.right = Right::None;
         self.selecting = false;
         self.picked_msgs.clear();
@@ -1010,23 +1082,26 @@ impl KestrelApp {
         let core = self.core.clone();
         if let Some(m) = self.editing.take() {
             self.spawn(async move { core.edit(Actor::Human, &m.chat_jid, &m.id, &text).await });
-        } else if let Some(q) = self.reply_to.take() {
-            self.spawn(async move { core.reply(Actor::Human, &q.chat_jid, &q.id, &text).await.map(|_| ()) });
-        } else if !self.mentions.is_empty() {
-            let mut body = text.clone();
+        } else {
+            // people picked with @ go out as their numbers; WhatsApp shows the names again
+            let mut text = text;
             let mut jids = Vec::new();
             for (name, mj) in std::mem::take(&mut self.mentions) {
                 let tag = format!("@{name}");
-                if body.contains(&tag) {
-                    body = body.replace(&tag, &format!("@{}", mj.split('@').next().unwrap_or("")));
+                if text.contains(&tag) {
+                    text = text.replace(&tag, &format!("@{}", mj.split('@').next().unwrap_or("")));
                     jids.push(mj);
                 }
             }
-            self.spawn(async move { core.wa.send_with_mentions(&core, &jid, &body, &jids).await.map(|_| ()) });
-        } else if let Some(p) = self.take_preview_for(&text) {
-            self.spawn(async move { core.wa.send_text_preview(&core, &jid, &text, &p).await.map(|_| ()) });
-        } else {
-            self.spawn(async move { core.send_text(Actor::Human, &jid, &text).await.map(|_: SendOutcome| ()) });
+            if let Some(q) = self.reply_to.take() {
+                self.spawn(async move { core.answer(&jid, &q, &text, &jids).await.map(|_| ()) });
+            } else if !jids.is_empty() {
+                self.spawn(async move { core.wa.send_with_mentions(&core, &jid, &text, &jids).await.map(|_| ()) });
+            } else if let Some(p) = self.take_preview_for(&text) {
+                self.spawn(async move { core.wa.send_text_preview(&core, &jid, &text, &p).await.map(|_| ()) });
+            } else {
+                self.spawn(async move { core.send_text(Actor::Human, &jid, &text).await.map(|_: SendOutcome| ()) });
+            }
         }
         self.more.preview = None;
         self.more.preview_off = None;
@@ -1108,8 +1183,13 @@ impl KestrelApp {
         let core = self.core.clone();
         let (chat, id) = (m.chat_jid.clone(), m.id.clone());
         match a {
+            // (a photo opened from another chat's media)
+            MsgAction::Reply if self.selected.as_ref() != Some(&m.chat_jid) => self.answer_in(m.chat_jid.clone(), m.clone()),
             MsgAction::Reply => {
-                self.editing = None;
+                if self.editing.take().is_some() {
+                    // the text of the message that was being corrected
+                    self.composer.clear();
+                }
                 self.reply_to = Some(m.clone());
                 ui.memory_mut(|mem| mem.request_focus(uid(COMPOSER)));
             }
@@ -1162,17 +1242,13 @@ impl KestrelApp {
                     app.chats_dirty = true;
                 });
             }
-            MsgAction::ReplyPrivately => {
-                let q = m.clone();
-                self.open_chat(m.sender.clone());
-                self.reply_to = Some(q);
-                ui.memory_mut(|mem| mem.request_focus(uid(COMPOSER)));
-            }
+            MsgAction::ReplyPrivately => self.answer_in(self.core.canon(&m.sender), m.clone()),
             MsgAction::Info => self.show_msg_info(m),
             MsgAction::Translate => self.ai_translate(m),
             MsgAction::Select => {
                 self.selecting = true;
                 self.picked_msgs = vec![m.clone()];
+                self.pick_from = Some(m.id.clone());
             }
             MsgAction::Report => {
                 let name = self.core.display_name(&chat);
@@ -1219,7 +1295,18 @@ impl KestrelApp {
                 ui.memory_mut(|mem| mem.request_focus(uid(COMPOSER)));
             }
             MsgAction::Delete => self.confirm = Some(Confirm::DeleteMsg(m.clone())),
-            MsgAction::Jump(target) => self.jump_to = Some(target),
+            MsgAction::Jump(target) => {
+                if self.core.store.find_message(&chat, &target).ok().flatten().is_some() {
+                    // ("Go to message" jumps to the message itself)
+                    self.came_from = Some(m.id.clone()).filter(|id| *id != target);
+                    self.jump_to = Some(target);
+                } else if let Some(other) = self.core.store.chat_of(&target) {
+                    // someone answered you privately: the quoted message is in the group
+                    self.go_to(other, target);
+                } else {
+                    self.notify(tr("This message isn't on this computer"));
+                }
+            }
             MsgAction::Mention(jid) => {
                 let p = self.core.person(&jid);
                 let who = if p.name.is_empty() { p.title() } else { p.name };
@@ -1328,14 +1415,37 @@ impl eframe::App for KestrelApp {
         self.keep_all_notes();
     }
 
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         if cfg!(debug_assertions) {
             let own = !self.windows.is_empty() || (self.call_win.is_some() && std::env::var_os("KESTREL_CALL_MAIN").is_none());
-            devinput::feed(raw, own);
+            if devinput::feed(raw, own) {
+                self.dev_minimise(ctx);
+            }
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+    /// What must go on while nothing is drawn: a minimised window gets only this. New messages
+    /// notify, calls ring, reminders come and the icon beside the clock answers.
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if self.solo.is_some() {
+            return;
+        }
+        WINDOW.set(self.window);
+        i18n::set_lang(&self.core.cfg().language);
+        // nobody is looking at a minimised window, even if Windows never said it lost the focus
+        self.focused = ctx.input(|i| i.viewport().focused.unwrap_or(true) && i.viewport().minimized != Some(true));
+        self.audio_tick(ctx);
+        self.drain_events();
+        self.refresh();
+        self.shell_tick(ctx, frame);
+        self.ring_tick();
+        // held back while you were away: shown once you're at the keyboard again
+        if self.notif.away_msgs > 0 {
+            ctx.request_repaint_after(Duration::from_secs(10));
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let cfg = self.core.cfg();
         i18n::set_lang(&cfg.language);
         let want_light = match cfg.theme.as_str() {
@@ -1363,13 +1473,10 @@ impl eframe::App for KestrelApp {
             return;
         }
         self.media.pump(ui.ctx());
-        self.audio_tick(ui.ctx());
-        self.drain_events();
         self.lists_tick();
         self.chan_tick();
+        // (what the windows above just changed)
         self.refresh();
-        self.shell_tick(ui.ctx(), frame);
-        self.ring_tick();
         self.lock_tick(ui);
         if self.more.locked {
             self.lock_screen(ui);
@@ -1420,6 +1527,25 @@ impl eframe::App for KestrelApp {
 }
 
 impl KestrelApp {
+    /// Dev-only: minimise, and two seconds later let a new message arrive. It has to notify.
+    fn dev_minimise(&mut self, ctx: &egui::Context) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        self.core.config.write().unwrap().notify_when_away = true;
+        let other = self.chats.iter().filter(|c| Some(&c.jid) != self.selected.as_ref() && !c.is_muted() && !c.archived);
+        let Some(mut m) = other.filter_map(|c| self.core.store.messages(&c.jid, 50, None).ok()).flatten().find(|m| !m.from_me && m.kind == "text") else { return };
+        m.ts = chrono::Utc::now().timestamp() + 2;
+        m.id = "WHILE-MINIMISED".into();
+        let core = self.core.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(2));
+            eprintln!("a message arrives");
+            core.emit(crate::core::AppEvent::Message(m));
+            std::thread::sleep(Duration::from_secs(3));
+            eprintln!("done");
+            std::process::exit(0);
+        });
+    }
+
     /// Dev-only: `KESTREL_OPEN=<jid|agents|settings|archived>` picks the start
     /// screen and `KESTREL_SHOT=<file.bmp>` saves one frame and quits. Lets us
     /// check the UI without touching the real screen, mouse or focus.
@@ -1839,14 +1965,21 @@ fn gal(ui: &egui::Ui, s: &str, size: f32, color: Color32) -> Arc<Galley> {
 
 fn label(ui: &mut egui::Ui, s: &str, size: f32, color: Color32) -> egui::Response {
     let g = gal(ui, s, size, color);
-    ui.add(egui::Label::new(g))
+    text_twice(ui.add(egui::Label::new(g)))
+}
+
+fn text_twice(r: egui::Response) -> egui::Response {
+    if r.double_clicked() {
+        TWICE.set(true);
+    }
+    r
 }
 
 /// Wrapped text at the available width.
 fn para(ui: &mut egui::Ui, s: &str, size: f32, color: Color32) -> egui::Response {
     let w = ui.available_width().max(40.0);
     let g = rtl_galley(ui.painter(), s, FontId::proportional(size), color, w, false);
-    ui.add(egui::Label::new(g))
+    text_twice(ui.add(egui::Label::new(g)))
 }
 
 /// A title in the middle that wraps onto at most `rows` lines; the whole of it when you point at it.
@@ -2684,6 +2817,8 @@ impl KestrelApp {
             let place = self.scroll.place.take();
             // (first message, how many, top, bottom) of every row, from the top of the list
             let mut rows: Vec<(usize, usize, f32, f32)> = Vec::with_capacity(msgs.len());
+            // (message, top, bottom) on the screen, of those drawn: the whole line answers a double-click
+            let mut lines: Vec<(usize, f32, f32)> = Vec::new();
             // Page Up and Page Down read back through the chat, also while the message box has the keyboard.
             let mut page = 0.0;
             if self.confirm.is_none() && self.dialog.is_none() && self.viewer.is_none() && self.pdf.is_none() {
@@ -2709,7 +2844,8 @@ impl KestrelApp {
                     let clip = ui.clip_rect();
                     let origin = ui.max_rect().top();
                     // Right-click between the messages: the chat's own menu. Added first, so messages win.
-                    rmenu(&ui.interact(clip, uid("chat_bg"), Sense::click()), |ui| {
+                    let bg = ui.interact(clip, uid("chat_bg"), Sense::click());
+                    rmenu(&bg, |ui| {
                         ui.set_min_width(200.0);
                         let mut item = |ui: &mut egui::Ui, t: &str, a: ChatMenu| {
                             if btn(ui, tr(t)).clicked() {
@@ -2803,6 +2939,7 @@ impl KestrelApp {
                             if new_run {
                                 ui.add_space(6.0);
                             }
+                            let at = ui.cursor().top();
                             if run > 0 {
                                 let (_, act) = self.album(ui, &msgs[i..i + run], is_group && !m.from_me && new_run, max_w);
                                 if let Some((k, a)) = act {
@@ -2810,6 +2947,7 @@ impl KestrelApp {
                                 }
                                 skip = run - 1;
                                 last_key = key;
+                                lines.push((i, at, ui.cursor().top()));
                                 let h = ui.cursor().top() - top;
                                 self.scroll.heights.insert(m.id.clone(), h);
                                 rows.push((i, run, top - origin, top + h - origin));
@@ -2822,7 +2960,8 @@ impl KestrelApp {
                                 if on {
                                     ui.painter().rect_filled(row, 0, ACCENT().gamma_multiply(0.12));
                                 }
-                                let cb = Rect::from_center_size(Pos2::new(if he() { row.right() - 10.0 } else { row.left() - 10.0 }, row.center().y), Vec2::splat(16.0));
+                                // at the edge, clear of the pictures of people in a group
+                                let cb = Rect::from_center_size(Pos2::new(if he() { clip.right() - 15.0 } else { clip.left() + 13.0 }, row.center().y), Vec2::splat(16.0));
                                 if on {
                                     ui.painter().rect_filled(cb, 4, ACCENT());
                                     paint_icon(ui.painter(), Icon::Check, cb.shrink(3.0), ON_ACCENT());
@@ -2830,7 +2969,15 @@ impl KestrelApp {
                                     ui.painter().rect_stroke(cb, 4, Stroke::new(1.5, MUTED()), egui::StrokeKind::Inside);
                                 }
                                 if ui.interact(row, uid(("pick", &m.id)), Sense::click()).clicked() {
-                                    if on {
+                                    let from = self.pick_from.replace(m.id.clone()).filter(|_| ui.input(|i| i.modifiers.shift));
+                                    if let Some(j) = from.and_then(|f| msgs.iter().position(|p| p.id == f)) {
+                                        // Shift: everything from the last one to here
+                                        for p in msgs[i.min(j)..=i.max(j)].iter().filter(|p| p.kind != "system") {
+                                            if !self.picked_msgs.iter().any(|x| x.id == p.id) {
+                                                self.picked_msgs.push(p.clone());
+                                            }
+                                        }
+                                    } else if on {
                                         self.picked_msgs.retain(|p| p.id != m.id);
                                     } else {
                                         self.picked_msgs.push(m.clone());
@@ -2841,11 +2988,17 @@ impl KestrelApp {
                                 actions.push((i, a));
                             }
                             last_key = key;
+                            lines.push((i, at, ui.cursor().top()));
                             let h = ui.cursor().top() - top;
                             self.scroll.heights.insert(m.id.clone(), h);
                             rows.push((i, 1, top - origin, top + h - origin));
                         }
                     });
+                    if let Some(p) = bg.interact_pointer_pos().filter(|_| bg.double_clicked()) {
+                        if let Some((i, ..)) = lines.iter().find(|(i, a, b)| (*a..*b).contains(&p.y) && self.can_answer(&msgs[*i])) {
+                            actions.push((*i, MsgAction::Reply));
+                        }
+                    }
                     drawn = clip.top() - origin;
                     if !fresh {
                         let max = (ui.min_rect().bottom() - origin - clip.height()).max(0.0);
@@ -2944,6 +3097,11 @@ impl KestrelApp {
             }
             if self.at_bottom {
                 self.new_below = 0;
+                // (not while a quote is being followed from down here)
+                let following = self.jump_to.is_some() || self.flash.as_ref().is_some_and(|(_, t)| t.elapsed() < Duration::from_millis(1500)) || actions.iter().any(|(_, a)| matches!(a, MsgAction::Jump(_)));
+                if !following && self.scroll.goal.is_none() {
+                    self.came_from = None;
+                }
             } else {
                 let c = Pos2::new(if he() { area.inner_rect.left() + 36.0 } else { area.inner_rect.right() - 36.0 }, area.inner_rect.bottom() - 30.0);
                 let r = Rect::from_center_size(c, Vec2::splat(40.0));
@@ -2958,9 +3116,14 @@ impl KestrelApp {
                     p.text(b.center(), Align2::CENTER_CENTER, self.new_below.min(99).to_string(), FontId::proportional(11.0), ON_ACCENT());
                 }
                 if resp.clicked() {
-                    self.scroll_bottom = true;
-                    self.unread_marker = None;
-                    self.msgs_dirty = true;
+                    // back to the answer whose quote you followed, and only then all the way down
+                    if let Some(id) = self.came_from.take() {
+                        self.jump_to = Some(id);
+                    } else {
+                        self.scroll_bottom = true;
+                        self.unread_marker = None;
+                        self.msgs_dirty = true;
+                    }
                 }
             }
             for (i, a) in actions {
@@ -2988,12 +3151,16 @@ impl KestrelApp {
             (tr("Edit message").to_string(), m.text.clone(), ACCENT())
         } else if let Some(m) = &self.reply_to {
             let who = if m.from_me { tr("You").to_string() } else { self.core.person(&m.sender).line() };
-            (who, m.text.clone(), color_for(&m.sender))
+            (who, self.preview_text(&m.text), color_for(&m.sender))
         } else {
             return;
         };
         let mut cancel = false;
-        Frame::new().fill(RAISED()).corner_radius(10).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+        // A click on it goes to the message, when that one is in this chat. Its area comes first,
+        // so the X inside wins.
+        let from = self.editing.as_ref().or(self.reply_to.as_ref()).filter(|m| self.selected.as_ref() == Some(&m.chat_jid)).map(|m| m.id.clone());
+        let bar = ui.scope_builder(egui::UiBuilder::new().sense(if from.is_some() { Sense::click() } else { Sense::hover() }), |ui| Frame::new().fill(RAISED()).corner_radius(10).inner_margin(Margin::symmetric(12, 8)).show(ui, |ui| {
+            ui.style_mut().interaction.selectable_labels = false;
             ui.set_width(ui.available_width());
             hrow(ui, |ui| {
                 let (bar, _) = ui.allocate_exact_size(Vec2::new(3.0, 34.0), Sense::hover());
@@ -3011,8 +3178,13 @@ impl KestrelApp {
                     }
                 });
             });
-        });
+        }));
         ui.add_space(8.0);
+        if let Some(id) = from {
+            if bar.response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !cancel {
+                self.jump_to = Some(id);
+            }
+        }
         if cancel {
             if self.editing.take().is_some() {
                 self.composer.clear();
@@ -3039,6 +3211,13 @@ impl KestrelApp {
                 self.do_msg_action(ui, &m, MsgAction::Edit);
                 let n = self.composer.chars().count();
                 smallui::select(ui.ctx(), id, n, n);
+            }
+        }
+        if self.editing.is_none() {
+            let step = ui.input_mut(|i| i8::from(i.consume_key(Modifiers::CTRL, Key::ArrowUp)) - i8::from(i.consume_key(Modifiers::CTRL, Key::ArrowDown)));
+            if step != 0 {
+                self.step_reply(step > 0);
+                ui.memory_mut(|m| m.request_focus(id));
             }
         }
         let enter_sends = self.core.cfg().enter_sends;
@@ -3286,6 +3465,7 @@ impl KestrelApp {
         let visual = matches!(info.kind, MediaKind::Image | MediaKind::Video | MediaKind::Gif | MediaKind::Sticker);
         let mut act = None;
         let mut name_click: Option<egui::Response> = None;
+        TWICE.set(false);
         let outer = ui.with_layout(Layout::top_down(if mine_right { Align::Max } else { Align::Min }), |ui| {
             let sticker = info.kind == MediaKind::Sticker;
             let fill = if sticker || big { Color32::TRANSPARENT } else if m.from_me { MINE() } else { INCOMING() };
@@ -3407,7 +3587,7 @@ impl KestrelApp {
                             });
                         }
                         if !m.quoted_id.is_empty() && !m.deleted {
-                            if quote_block(ui, m, w, is_group).clicked() {
+                            if quote_block(ui, m, &self.preview_text(&m.quoted_text), w, is_group).clicked() {
                                 act = Some(MsgAction::Jump(m.quoted_id.clone()));
                             }
                         }
@@ -3436,6 +3616,10 @@ impl KestrelApp {
                                 let sense = if r.links.is_empty() { Sense::hover() } else { Sense::click() };
                                 let resp = ui.add(egui::Label::new(r.galley.clone()).sense(sense));
                                 text_end = resp.rect.bottom();
+                                let on_link = resp.interact_pointer_pos().is_some_and(|pos| r.link_at(pos - resp.rect.min).is_some());
+                                if resp.double_clicked() && !on_link {
+                                    TWICE.set(true);
+                                }
                                 if !r.links.is_empty() {
                                     if let Some(pos) = resp.hover_pos() {
                                         if r.link_at(pos - resp.rect.min).is_some() {
@@ -3463,7 +3647,7 @@ impl KestrelApp {
                                     let (r, _) = ui.allocate_exact_size(Vec2::new(18.0, 11.0), Sense::hover());
                                     paint_ticks(ui.painter(), r, m.status, meta, he());
                                 }
-                                ui.add(egui::Label::new(time_g.clone())).tip(full_time(m.ts));
+                                ui.add(egui::Label::new(time_g.clone()).selectable(false)).tip(full_time(m.ts));
                                 if m.starred {
                                     let (r, _) = ui.allocate_exact_size(Vec2::splat(11.0), Sense::hover());
                                     paint_icon(ui.painter(), Icon::Star, r, meta);
@@ -3621,8 +3805,13 @@ impl KestrelApp {
                 act = Some(MsgAction::Forward);
             }
         }
-        if frame_resp.double_clicked() && !m.deleted && !visual && !chanui::is_channel(&m.chat_jid) {
+        // Double-click to answer. Text in a bubble can be selected and so takes the clicks itself:
+        // it says when it got two.
+        let twice = TWICE.take() || frame_resp.double_clicked();
+        if twice && act.is_none() && self.can_answer(m) {
             act = Some(MsgAction::Reply);
+            // the second click also picked a word
+            ui.ctx().with_plugin::<egui::text_selection::LabelSelectionState, _>(|s| s.clear_selection());
         }
         (frame_resp, act)
     }
@@ -4252,7 +4441,10 @@ impl KestrelApp {
                                         ("Ctrl Alt ,", "Settings"),
                                         ("Ctrl Alt P", "Profile"),
                                         ("Ctrl B / Ctrl I", "Bold / italic"),
+                                        ("Double-click", "Reply to a message"),
+                                        ("Ctrl ↑ / Ctrl ↓", "Choose the message to reply to"),
                                         ("↑", "Edit your last message (when the box is empty)"),
+                                        ("Shift click", "Select a row of messages"),
                                         ("PageUp / PageDown", "Scroll the chat"),
                                         ("/", "Quick replies"),
                                         (":", "Emoji by name, like :heart"),
@@ -4267,7 +4459,9 @@ impl KestrelApp {
                                         ("Ctrl Alt Backspace", "Delete chat"),
                                     ] {
                                         hrow(ui, |ui| {
-                                            ui.add_sized([150.0, 20.0], egui::Label::new(RichText::new(k).monospace().size(12.5).color(MUTED())));
+                                            // keys stay as they are; "Double-click" has a translation
+                                            let k = if tr(k) == k { egui::Label::new(RichText::new(k).monospace().size(12.5).color(MUTED())) } else { egui::Label::new(gal(ui, tr(k), 13.0, MUTED())) };
+                                            ui.add_sized([150.0, 20.0], k);
                                             label(ui, tr(v), 13.5, TEXT());
                                         });
                                     }
@@ -5619,7 +5813,8 @@ fn search_row(ui: &mut egui::Ui, core: &Core, m: &Message, found: &str, on: bool
 }
 
 /// The quoted message inside a reply bubble.
-fn quote_block(ui: &mut egui::Ui, m: &Message, w: f32, is_group: bool) -> egui::Response {
+/// `text`: what was quoted, with names for the @numbers in it.
+fn quote_block(ui: &mut egui::Ui, m: &Message, text: &str, w: f32, is_group: bool) -> egui::Response {
     let who = if m.quoted_sender.is_empty() {
         String::new()
     } else if m.quoted_sender.split('@').next() == m.sender.split('@').next() && !m.from_me {
@@ -5643,7 +5838,7 @@ fn quote_block(ui: &mut egui::Ui, m: &Message, w: f32, is_group: bool) -> egui::
                     let g = truncated(ui.painter(), &who, FontId::proportional(12.5), accent, w - 30.0);
                     ui.add(egui::Label::new(g));
                 }
-                let g = truncated(ui.painter(), &m.quoted_text, FontId::proportional(13.0), MUTED(), w - 30.0);
+                let g = truncated(ui.painter(), text, FontId::proportional(13.0), MUTED(), w - 30.0);
                 ui.add(egui::Label::new(g));
             });
             let r = ui.min_rect();
@@ -6256,6 +6451,10 @@ struct NotifState {
 }
 
 fn show_toast(title: String, body: String, sound: bool) {
+    if cfg!(debug_assertions) && std::env::var_os("KESTREL_SHOT").is_some() {
+        eprintln!("notification: {title}");
+        return;
+    }
     std::thread::spawn(move || {
         let mut n = notify_rust::Notification::new();
         n.appname("Kestrel").summary(&title).body(&body.chars().take(200).collect::<String>());

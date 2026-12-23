@@ -606,6 +606,14 @@ impl Core {
         Ok(SendOutcome::Sent { id, to: jid })
     }
 
+    /// An answer you wrote, sent to the chat you wrote it in. With "Reply privately" that isn't
+    /// the chat the quoted message is from.
+    pub async fn answer(&self, to: &str, quoted: &Message, text: &str, mentions: &[String]) -> Result<String> {
+        let id = self.wa.reply_to(self, quoted, to, text, mentions).await?;
+        self.audit(&Actor::Human, "reply", &format!("to {}: {}", self.display_name(to), clip(text)));
+        Ok(id)
+    }
+
     pub fn pending(&self) -> Vec<PendingSend> {
         self.pending.lock().unwrap().clone()
     }
@@ -676,14 +684,6 @@ impl Core {
 
     pub(crate) fn message(&self, chat: &str, id: &str) -> Result<Message> {
         self.store.find_message(chat, id)?.ok_or_else(|| anyhow!("message {id} not found in {chat}"))
-    }
-
-    pub async fn reply(&self, actor: Actor, chat: &str, message_id: &str, text: &str) -> Result<String> {
-        let jid = self.resolve_recipient(chat)?;
-        match self.send_text_reply(actor, &jid, text, Some(message_id)).await? {
-            SendOutcome::Sent { id, .. } => Ok(id),
-            SendOutcome::PendingApproval { pending_id } => Ok(format!("pending:{pending_id}")),
-        }
     }
 
     pub async fn forward(&self, actor: Actor, chat: &str, message_id: &str, to: &[String]) -> Result<()> {

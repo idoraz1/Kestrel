@@ -64,6 +64,16 @@ fn main() -> anyhow::Result<()> {
         .map(PathBuf::from)
         .unwrap_or_else(default_data_dir);
     std::fs::create_dir_all(&data_dir)?;
+    // before the log is opened: that one belongs to the Kestrel that's running
+    match shell::only_one(&data_dir, !headless) {
+        shell::Start::First => {}
+        shell::Start::Open => return Ok(()),
+        shell::Start::Silent if headless || cfg!(debug_assertions) => anyhow::bail!("Kestrel is already running on this data folder"),
+        shell::Start::Silent => {
+            shell::say("Kestrel is already running, but its window doesn't answer.\n\nIf it was started with --headless, stop that one first. Otherwise end Kestrel in Task Manager and open it again.");
+            return Ok(());
+        }
+    }
     init_logging(&data_dir, headless);
 
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(4).enable_all().build()?;

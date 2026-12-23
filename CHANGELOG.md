@@ -4,6 +4,26 @@ What's new in Kestrel, for the people who use it. Versions follow [Semantic Vers
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-23
+
+Fixed:
+
+- **"Reply privately" posted your answer in the group.** It now goes to that person's own chat, as it says. Please update before using it
+- While Kestrel was minimised it showed no notifications, didn't ring for calls and gave no reminders
+- Opening Kestrel when it was already running started a second copy, and the two kept cutting each other off from WhatsApp. Now the open one comes forward
+
+New:
+
+- Double-click a message to reply to it, on the message or anywhere on its line
+- Ctrl+Up and Ctrl+Down in the message box choose which message to reply to
+- Reply with a voice message, a photo, a file, a sticker or a GIF, and mention people in a reply
+- A reply you started stays with its chat, like the text you were writing
+- Click the quote above the message box to see that message. After following a quote, the arrow down first takes you back to where you were
+- The quote in a private reply opens the group at that message
+- Quotes show names instead of numbers
+- Selecting messages: Shift+click selects everything in between
+- AI agents can answer a message with a file, and mention people in an answer
+
 ## [0.1.1] - 2026-12-23
 
 - A new logo: a telephone receiver between braces, for a chat app that programs can talk to

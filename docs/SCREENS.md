@@ -92,9 +92,13 @@ Status:
 ### Message menu (hover chevron / right-click)
 - [x] Right-click works anywhere on a message, on its photo or link too; each photo of an album has its own menu
 - [x] Copy image · Copy link
+- [x] Double-click a message, or the empty space on its line, to reply · Ctrl+↑ / Ctrl+↓ choose the message to reply to · click the reply bar to see it
+- [c] Reply with a voice note, photo, file, sticker or GIF · @mentions in a reply · "Reply privately" goes to the person's own chat, and its quote opens the group at that message
+- [x] The reply you started is kept per chat, with the draft · after following a quote the down arrow first goes back
 - [x] React · Reply · Reply privately · Message sender · Copy · Forward · Download · Pin · Star · Edit · Info · Select · Report · Delete (for me / everyone) · Save as
 - [c] Admins can delete other members' messages for everyone · Report to admins (when the group allows it)
 - [c] Files that expired on WhatsApp's servers: Kestrel asks your phone to upload them again
+- [x] Shift+click selects everything in between
 - [x] Multi-select bar: Star · Delete · Forward · Download · Copy
 ### Composer
 - [x] Right-click in any text box: Cut · Copy · Paste · Select all, after the spelling suggestions
@@ -194,6 +198,8 @@ Status:
 - [x] Auto-replies: away message, keywords, AI replies (scope, hours, cooldown)
 - [x] Scheduled messages
 - [x] No notification flood after the PC wakes
+- [x] Notifications, ringing and reminders go on while the window is minimised
+- [x] One Kestrel at a time per data folder: opening it again brings the open window forward
 - [x] MCP + REST + WebSocket + webhooks for AI agents
 - [x] Flows (a visual builder), message boxes, quick replies, board, private notes and follow-up reminders: the ideas behind respond.io, WATI and the CRM extensions for WhatsApp Web
 - [x] Can keep running next to the clock when the window is closed (off by default; Settings → Notifications) · unread count on the taskbar button

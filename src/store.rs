@@ -690,6 +690,12 @@ impl Store {
         .unwrap_or(0) as usize
     }
 
+    /// The chat a message is in, when only its id is known (a quote in a private reply points to
+    /// a group). Not for locked chats: a quote shouldn't open those.
+    pub fn chat_of(&self, id: &str) -> Option<String> {
+        self.with(|c| c.query_row("SELECT m.chat_jid FROM messages m JOIN chats c ON c.jid=m.chat_jid WHERE m.id=?1 AND c.locked=0", [id], |r| r.get(0)).optional()).ok().flatten()
+    }
+
     // ---------- WhatsApp's Favorites ----------
 
     /// The whole list as WhatsApp has it now, in its order: (id as written there, chat here).

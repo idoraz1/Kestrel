@@ -270,7 +270,8 @@ impl WaHandle {
     }
 
     /// Send a sticker or GIF you have (received or sent) again, as new — not "Forwarded".
-    pub async fn send_again(&self, core: &Core, to: &str, m: &StoredMessage) -> Result<String> {
+    /// `quote`: the message it answers.
+    pub async fn send_again(&self, core: &Core, to: &str, m: &StoredMessage, quote: Option<&StoredMessage>) -> Result<String> {
         let raw = decode_raw(m).ok_or_else(|| anyhow!("this one can't be sent again"))?;
         let base = raw.get_base_message();
         let mut msg = wa::Message::default();
@@ -285,6 +286,9 @@ impl WaHandle {
             msg.video_message = MessageField::some(v);
         } else {
             bail!("only stickers and GIFs can be sent again");
+        }
+        if let Some(q) = quote {
+            msg.set_context_info(self.quote_context(q, to)?);
         }
         self.send_message(core, to, msg).await
     }

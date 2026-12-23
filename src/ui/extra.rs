@@ -1387,7 +1387,7 @@ impl KestrelApp {
                 if resp.lost_focus() && child.input(|i| i.key_pressed(Key::Enter)) && !self.status_reply.trim().is_empty() {
                     let (core, txt, mm) = (self.core.clone(), std::mem::take(&mut self.status_reply), m.clone());
                     let to = mm.sender.clone();
-                    self.task(async move { core.wa.reply_to(&core, &mm, &to, &txt).await }, |app, _| app.notify(tr("Sent")));
+                    self.task(async move { core.wa.reply_to(&core, &mm, &to, &txt, &[]).await }, |app, _| app.notify(tr("Sent")));
                 }
             }
             ui.ctx().request_repaint_after(Duration::from_millis(50));

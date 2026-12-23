@@ -5,7 +5,8 @@
 //! `KESTREL_INPUT` is a list of steps, `frame:what`, separated by `;`
 //! `20:300,200` moves the mouse there, `22:click` and `22:rclick` press where it is,
 //! `down` and `up` press and let go (for dragging), `25:text:hello` types, `27:key:Enter` presses
-//! a key (`27:key:Shift+ArrowLeft` with Shift) and `30:wheel:-3` turns the wheel.
+//! a key (`27:key:Shift+ArrowLeft` with Shift) and `30:wheel:-3` turns the wheel. `20:min` minimises
+//! the window and then lets a message arrive, to see that it still notifies.
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, ViewportId};
 use std::sync::Mutex;
@@ -18,12 +19,14 @@ struct Script {
 
 static SCRIPT: Mutex<Option<Script>> = Mutex::new(None);
 
-pub(super) fn feed(raw: &mut RawInput, own_window: bool) {
-    let Ok(list) = std::env::var("KESTREL_INPUT") else { return };
+/// True when the script asks for the window to be minimised.
+pub(super) fn feed(raw: &mut RawInput, own_window: bool) -> bool {
+    let Ok(list) = std::env::var("KESTREL_INPUT") else { return false };
     if std::env::var_os("KESTREL_SHOT").is_none() || (raw.viewport_id == ViewportId::ROOT) == own_window {
-        return;
+        return false;
     }
-    let Ok(mut s) = SCRIPT.lock() else { return };
+    let mut minimise = false;
+    let Ok(mut s) = SCRIPT.lock() else { return false };
     let s = s.get_or_insert_with(|| Script {
         steps: list.split(';').filter_map(|x| x.split_once(':')).filter_map(|(f, w)| Some((f.trim().parse().ok()?, w.to_string()))).collect(),
         frame: 0,
@@ -56,10 +59,14 @@ pub(super) fn feed(raw: &mut RawInput, own_window: bool) {
                 source: egui::MouseWheelSource::Unknown,
                 modifiers: Modifiers::NONE,
             });
+        } else if what == "min" {
+            minimise = true;
         } else if what == "down" || what == "up" {
             raw.events.push(press(PointerButton::Primary, what == "down"));
-        } else if what == "click" || what == "rclick" {
-            let b = if what == "click" { PointerButton::Primary } else { PointerButton::Secondary };
+        } else if what == "click" || what == "rclick" || what == "sclick" {
+            // (sclick: with Shift held)
+            raw.events.push(Event::ModifiersChanged(if what == "sclick" { Modifiers::SHIFT } else { Modifiers::NONE }));
+            let b = if what == "rclick" { PointerButton::Secondary } else { PointerButton::Primary };
             raw.events.push(press(b, true));
             raw.events.push(press(b, false));
         } else if let Some((x, y)) = what.split_once(',') {
@@ -67,4 +74,5 @@ pub(super) fn feed(raw: &mut RawInput, own_window: bool) {
             raw.events.push(Event::PointerMoved(s.at));
         }
     }
+    minimise
 }

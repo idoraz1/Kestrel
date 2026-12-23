@@ -419,8 +419,8 @@ impl KestrelApp {
             });
         });
         if let (Some(m), Some(jid)) = (send, self.selected.clone()) {
-            let core = self.core.clone();
-            self.spawn(async move { core.wa.send_again(&core, &jid, &m).await.map(|_| ()) });
+            let (core, quote) = (self.core.clone(), self.reply_to.take());
+            self.spawn(async move { core.wa.send_again(&core, &jid, &m, quote.as_ref()).await.map(|_| ()) });
             self.scroll_bottom = true;
             ui.close();
         }
