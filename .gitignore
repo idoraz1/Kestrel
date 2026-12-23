@@ -15,3 +15,7 @@ flow_runs.json
 
 # This computer's own build settings (see CONTRIBUTING.md about CMake)
 /.cargo/
+
+# Python leftovers
+__pycache__/
+*.pyc
