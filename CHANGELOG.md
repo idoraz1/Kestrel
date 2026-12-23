@@ -4,6 +4,8 @@ What's new in Kestrel, for the people who use it. Versions follow [Semantic Vers
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-23
+
 - A new logo: a telephone receiver between braces, for a chat app that programs can talk to
 
 ## [0.1.0] - 2026-12-23
