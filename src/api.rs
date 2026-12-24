@@ -1,4 +1,4 @@
-//! Local agent API (127.0.0.1 only, bearer-token protected):
+//! The agent API (bearer-token protected; on your PC only programs on the same PC reach it):
 //!   REST      /api/...           plain JSON for scripts and workflow tools
 //!   Tools     /api/tools         every MCP tool over REST: GET lists them,
 //!                                POST /api/tools/{name} runs one (JSON arguments)
@@ -25,8 +25,32 @@ use crate::store::Message;
 type S = State<Arc<Core>>;
 
 pub async fn serve(core: Arc<Core>) {
+    let addr = address(&core);
+    match tokio::net::TcpListener::bind(addr).await {
+        Ok(listener) => {
+            log::info!("agent API and web page on http://{addr}");
+            serve_on(core, listener).await;
+        }
+        Err(e) => log::error!("could not bind agent API on {addr}: {e}"),
+    }
+}
+
+/// Your PC answers only itself. A server is there to be reached: KESTREL_LISTEN ("0.0.0.0:7777")
+/// or PORT, which most hosts set, say where.
+pub fn address(core: &Core) -> SocketAddr {
     let port = core.cfg().api_port;
-    let app = Router::new()
+    let set = |k: &str| std::env::var(k).ok();
+    if let Some(a) = set("KESTREL_LISTEN").and_then(|a| a.parse().ok()) {
+        return a;
+    }
+    if crate::web::is_server() {
+        return SocketAddr::from(([0, 0, 0, 0], set("PORT").and_then(|p| p.parse().ok()).unwrap_or(port)));
+    }
+    SocketAddr::from(([127, 0, 0, 1], port))
+}
+
+pub async fn serve_on(core: Arc<Core>, listener: tokio::net::TcpListener) {
+    let agents = Router::new()
         .route("/api/status", get(status))
         .route("/api/chats", get(chats))
         .route("/api/chats/{jid}/messages", get(messages))
@@ -40,19 +64,17 @@ pub async fn serve(core: Arc<Core>) {
         .route("/api/tools", get(tool_list))
         .route("/api/tools/{name}", post(tool_call))
         .route("/mcp", post(crate::mcp::handle).get(mcp_get))
-        .layer(middleware::from_fn_with_state(core.clone(), auth))
-        .with_state(core.clone());
-
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    match tokio::net::TcpListener::bind(addr).await {
-        Ok(listener) => {
-            log::info!("agent API listening on http://{addr}");
-            if let Err(e) = axum::serve(listener, app).await {
-                log::error!("API server stopped: {e}");
-            }
-        }
-        Err(e) => log::error!("could not bind agent API on {addr}: {e}"),
+        .layer(middleware::from_fn_with_state(core.clone(), auth));
+    let app = agents.merge(crate::web::routes(core.clone())).with_state(core);
+    if let Err(e) = axum::serve(listener, app).await {
+        log::error!("API server stopped: {e}");
     }
+}
+
+/// Compares the fingerprints, so how long it takes says nothing about the token.
+fn same(a: &str, b: &str) -> bool {
+    use sha2::Digest;
+    sha2::Sha256::digest(a.as_bytes()) == sha2::Sha256::digest(b.as_bytes())
 }
 
 async fn auth(State(core): S, req: Request, next: Next) -> Response {
@@ -62,12 +84,12 @@ async fn auth(State(core): S, req: Request, next: Next) -> Response {
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .is_some_and(|t| t == token);
+        .is_some_and(|t| same(t, &token));
     // Browsers can't set headers on WebSocket upgrades, so allow ?token= there.
     let query_ok = req
         .uri()
         .query()
-        .is_some_and(|q| q.split('&').any(|kv| kv == format!("token={token}")));
+        .is_some_and(|q| q.split('&').filter_map(|kv| kv.strip_prefix("token=")).any(|t| same(t, &token)));
     if header_ok || query_ok {
         next.run(req).await
     } else {
@@ -245,15 +267,20 @@ async fn pump_events(core: Arc<Core>, mut socket: WebSocket) {
 
 /// POST each new message to every configured webhook URL (fire and forget).
 pub fn fire_webhooks(core: &Core, msg: &Message) {
-    let hooks = core.cfg().webhooks;
+    let mut hooks = core.cfg().webhooks;
+    if !core.runs_here() {
+        // your server calls the others; only this PC reaches the ones at home
+        hooks.retain(|u| crate::net::at_home(u));
+    }
     if hooks.is_empty() {
         return;
     }
     let body: Value = json!({"type": "message", "message": msg, "chat_name": core.display_name(&msg.chat_jid)});
     let body = body.to_string();
     core.rt.spawn_blocking(move || {
+        let agent = crate::net::agent(20);
         for url in hooks {
-            if let Err(e) = ureq::post(&url).header("content-type", "application/json").send(&body) {
+            if let Err(e) = agent.post(&url).header("content-type", "application/json").send(&body) {
                 log::warn!("webhook {url} failed: {e}");
             }
         }

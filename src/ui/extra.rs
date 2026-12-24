@@ -1546,6 +1546,15 @@ pub(super) fn text_field(ui: &mut egui::Ui, value: &mut String, hint: &str, id: 
     r
 }
 
+/// A box for a password or a key: dots instead of letters. A right click pastes.
+pub(super) fn secret_field(ui: &mut egui::Ui, value: &mut String, hint: &str, width: f32) -> egui::Response {
+    let hint = gal(ui, hint, 14.5, MUTED());
+    let side = if i18n::he() { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER };
+    let r = ui.add(TextEdit::singleline(value).password(true).hint_text(hint).align(side).desired_width(width).margin(Margin::symmetric(10, 7)));
+    super::smallui::edit_menu(&r, "", |_| {});
+    r
+}
+
 /// A search box: Hebrew shown right to left and starting at the right, like WhatsApp's.
 pub(super) fn search_field(ui: &mut egui::Ui, value: &mut String, hint: &str) -> egui::Response {
     let hint = gal(ui, hint, 14.0, MUTED());

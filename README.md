@@ -18,6 +18,7 @@ A fast, native WhatsApp client for Windows, with a built-in API for AI agents an
 - **English and [Hebrew](docs/img/hebrew.png):** the whole app, right to left included, whatever language your phone uses.
 - **AI when you ask for it:** summaries, suggested replies and translation with your own Claude API key.
 - **Flows, boards and reminders:** automatic conversations built from blocks, quick replies, private notes and follow-ups.
+- **Always on, if you like:** a [small server of your own](docs/SERVER.md) keeps flows and scheduled messages running while your PC is off, and opens your chats in any browser.
 - **For AI agents:** 75 tools over MCP and REST, live events and webhooks. You choose whether agents may send, must ask first, or can only read.
 
 | Flows | Agents & MCP |
@@ -38,8 +39,9 @@ You need Windows 10 (1809) or newer, 64-bit.
 
 ## Your data
 
-- Messages, files and settings are in `%APPDATA%\Kestrel` on your computer. Kestrel has no server and collects no statistics.
-- Kestrel connects to WhatsApp; to GitHub for updates; to Anthropic, only when you use an AI feature or a rule you switched on; and to the addresses you give it (webhooks, link previews, web requests in flows).
+- Messages, files and settings are in `%APPDATA%\Kestrel` on your computer. There's no Kestrel company server, and it collects no statistics.
+- If you [make a server of your own](docs/SERVER.md), it keeps a second copy of your messages and its own linked session, in the account or on the machine you chose. Your PC sends it your flows, notes and settings; your Claude key only if you turn that on.
+- Kestrel connects to WhatsApp; to GitHub for updates; to Anthropic, only when you use an AI feature or a rule you switched on; to your own server and Fly.io, only if you set that up; and to the addresses you give it (webhooks, link previews, web requests in flows).
 - `session.db` in that folder is your linked session. **Anyone who has it can read your WhatsApp**, so never send that folder to anyone.
 
 ## Support Kestrel
@@ -47,6 +49,14 @@ You need Windows 10 (1809) or newer, 64-bit.
 Kestrel is free, and everything in it is free for everyone. Good bug reports and a ⭐ help a lot.
 
 A Buy Me a Coffee link is coming here soon. Payments will happen on that page, and Kestrel never sees them.
+
+## Always on
+
+*Needs Kestrel 0.2.0 or newer.*
+
+Flows, auto-replies and scheduled messages stop when your PC is off, unless a server runs them. **AI → Always on** makes one in your own Fly.io account with a few clicks, or connects to any Linux machine you have: a Raspberry Pi, an old laptop, or a free one in the cloud. You also get Kestrel in a browser, for your phone and other computers.
+
+[**The guide**](docs/SERVER.md) compares the choices and what they cost.
 
 ## Agent access
 
@@ -143,6 +153,8 @@ cargo run --release
 | `--data-dir <DIR>` | Where the session, messages and settings are kept. Default: `%APPDATA%\Kestrel`. |
 | `KESTREL_OFFLINE=1` | For development: doesn't connect to WhatsApp and only shows what's stored. |
 
+The server for Linux has no window, calls or sound: `cargo build --release --no-default-features --features server`.
+
 See [CONTRIBUTING.md](CONTRIBUTING.md) before you send a change.
 
 ## Architecture
@@ -158,12 +170,14 @@ src/
   flows.rs, flowrun.rs        flows: the blocks, and running them
   boxes.rs, desk.rs           message boxes; quick replies, notes, the board, reminders
   tools.rs       every agent tool, shared by MCP and REST
-  api.rs, mcp.rs REST, WebSocket events, webhooks (127.0.0.1 only); the MCP server
+  api.rs, mcp.rs REST, WebSocket events, webhooks (127.0.0.1 only on a PC); the MCP server
+  web.rs, web/   Kestrel in a browser: signing in, and the page itself
+  sync.rs, link.rs, fly.rs    your always-on server: what the two share, talking to it, making one on Fly.io
   update.rs      new versions from GitHub
   ui.rs, ui/     the egui desktop UI; ui/text.rs lays out Hebrew and Arabic, ui/i18n.rs holds the Hebrew
 ```
 
-Files in the data dir: `session.db` (WhatsApp keys; treat it like a password), `kestrel.db` (your messages), `config.json` (API port, token, agent mode, webhooks), `flows.json`, `flow_runs.json` and `desk.json` (flows; quick replies, boxes, notes, the board).
+Files in the data dir: `session.db` (WhatsApp keys; treat it like a password), `kestrel.db` (your messages), `config.json` (API port, token, agent mode, webhooks), `flows.json`, `flow_runs.json` and `desk.json` (flows; quick replies, boxes, notes, the board), `web.json` (the page's password, hashed) and `server.json` (how to reach your server).
 
 ## Licence and credits
 

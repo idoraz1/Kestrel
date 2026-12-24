@@ -178,10 +178,10 @@ pub struct VideoInfo {
     pub thumb: Vec<u8>,
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "desktop"))]
 pub use win::{Player, Recorder, video_info};
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "desktop"))]
 mod win {
     use std::path::Path;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -654,81 +654,10 @@ mod win {
     }
 }
 
-#[cfg(not(windows))]
-pub use other::{Player, Recorder, video_info};
-
-#[cfg(not(windows))]
-mod other {
-    use std::path::Path;
-
-    use anyhow::{Result, anyhow};
-
-    pub struct Player {
-        pub rotation: u32,
-    }
-    impl Player {
-        pub fn open(_: &Path, _: bool, _: u32, _: crate::wake::Wake) -> Result<Player> {
-            Err(anyhow!("playback needs Windows"))
-        }
-        pub fn play(&self) {}
-        pub fn pause(&self) {}
-        pub fn playing(&self) -> bool {
-            false
-        }
-        pub fn position(&self) -> f64 {
-            0.0
-        }
-        pub fn duration(&self) -> f64 {
-            0.0
-        }
-        pub fn seek(&self, _: f64) {}
-        pub fn set_rate(&self, _: f64) {}
-        pub fn set_muted(&self, _: bool) {}
-        pub fn muted(&self) -> bool {
-            false
-        }
-        pub fn set_volume(&self, _: f64) {}
-        pub fn volume(&self) -> f64 {
-            1.0
-        }
-        pub fn set_looping(&self, _: bool) {}
-        pub fn ended(&self) -> bool {
-            false
-        }
-        pub fn take_frame(&self) -> Option<egui::ColorImage> {
-            None
-        }
-    }
-
-    pub struct Recorder;
-    impl Recorder {
-        pub fn start(_: crate::wake::Wake) -> Recorder {
-            Recorder
-        }
-        pub fn demo() -> Recorder {
-            Recorder
-        }
-        pub fn set_paused(&self, _: bool) {}
-        pub fn paused(&self) -> bool {
-            false
-        }
-        pub fn seconds(&self) -> f32 {
-            0.0
-        }
-        pub fn levels(&self) -> Vec<f32> {
-            Vec::new()
-        }
-        pub fn error(&self) -> Option<String> {
-            Some("Recording needs Windows".into())
-        }
-        pub fn finish(self) -> Vec<i16> {
-            Vec::new()
-        }
-    }
-
-    pub fn video_info(_: &Path) -> Result<super::VideoInfo> {
-        Err(anyhow!("needs Windows"))
-    }
+/// On a server there's nothing to look into videos with; the web page sends these details itself.
+#[cfg(not(all(windows, feature = "desktop")))]
+pub fn video_info(_: &Path) -> Result<VideoInfo> {
+    Err(anyhow!("needs the desktop app"))
 }
 
 #[cfg(test)]

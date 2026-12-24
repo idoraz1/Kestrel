@@ -1,7 +1,8 @@
 name: Release
 
 # Push a tag like v0.2.0 (after setting that version in Cargo.toml and CHANGELOG.md) to test, build and
-# publish Kestrel-0.2.0-Setup.exe, Kestrel-0.2.0-Portable.zip and SHA256SUMS.txt as a GitHub release.
+# publish Kestrel-0.2.0-Setup.exe, Kestrel-0.2.0-Portable.zip, the Linux servers and SHA256SUMS.txt as a
+# GitHub release, and ghcr.io/idoraz1/kestrel-server for Docker and Fly.io.
 # Installed copies find it by themselves within a few hours (src/update.rs).
 # Started by hand, it does everything except publishing.
 on:
@@ -17,8 +18,73 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  server:
+    name: Server for Linux (${{ matrix.name }})
+    strategy:
+      matrix:
+        include:
+          - { name: x64, arch: amd64, runner: ubuntu-latest }
+          - { name: arm64, arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .docker-cargo
+            target
+          key: release-server-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: release-server-${{ matrix.arch }}-
+
+      # In Debian 12, so it also runs on Linux that's a few years old.
+      - name: Test and build
+        run: |
+          docker run --rm -v "$PWD:/src" -v "$PWD/.docker-cargo:/usr/local/cargo/registry" -w /src rust:1-bookworm sh -ec '
+            apt-get update -qq && apt-get install -y -qq cmake python3 > /dev/null
+            args="--release --locked --no-default-features --features server"
+            cargo test $args
+            cargo build $args
+            python3 tools/notices.py target/THIRD-PARTY-NOTICES.txt server
+          '
+          sudo chown -R "$(id -u):$(id -g)" target .docker-cargo
+
+      - name: Pack
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          dir="dist/linux/${{ matrix.arch }}"
+          mkdir -p "$dir"
+          cp target/release/kestrel target/THIRD-PARTY-NOTICES.txt "$dir/"
+          cp LICENSE server/kestrel.service "$dir/"
+          tar -C "$dir" -czf "dist/Kestrel-$v-Server-Linux-${{ matrix.name }}.tar.gz" .
+
+      - name: Try the container
+        run: |
+          docker build -f server/Dockerfile -t kestrel-server --build-arg TARGETARCH=${{ matrix.arch }} .
+          docker run -d --name kestrel -e KESTREL_OFFLINE=1 -p 7777:7777 -v kdata:/data kestrel-server
+          for i in $(seq 20); do curl -fsS http://127.0.0.1:7777/health && break; sleep 1; done
+          curl -fsS http://127.0.0.1:7777/web/hello | grep -q '"needs":"setup"'
+          curl -fsS http://127.0.0.1:7777/app.js | cmp - web/app.js
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7777/web/api/state)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7777/api/status)" = 401
+          docker logs kestrel
+          docker logs kestrel 2>&1 | grep -qi 'setup code'
+          docker top kestrel -eo pid,uid,args | tee /dev/stderr | grep -q " 10001 "
+          time docker stop kestrel
+          test "$(docker inspect -f '{{.State.ExitCode}}' kestrel)" = 0
+          docker start kestrel && sleep 2 && curl -fsS http://127.0.0.1:7777/health && docker rm -f kestrel
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-${{ matrix.name }}
+          path: |
+            dist/Kestrel-*.tar.gz
+            dist/linux
+          retention-days: 7
+
   release:
     name: Build and publish
+    needs: server
     runs-on: windows-latest
     timeout-minutes: 120
     defaults:
@@ -58,6 +124,11 @@ jobs:
       - run: cargo test --release --locked
       - run: cargo build --release --locked
 
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: server-*
+          path: servers
+
       - name: Setup, zip and checksums
         env:
           V: ${{ steps.ver.outputs.version }}
@@ -75,6 +146,8 @@ jobs:
           & $iscc.FullName /Q "/DAppVersion=$env:V" installer/kestrel.iss
           if ($LASTEXITCODE) { throw 'Inno Setup failed' }
           Compress-Archive dist/app/* "dist/Kestrel-$env:V-Portable.zip"
+          Copy-Item servers/*/Kestrel-*.tar.gz dist/
+          if (@(Get-Item dist/Kestrel-*.tar.gz).Count -ne 2) { throw 'a Linux server is missing' }
           Push-Location dist
           $sums = Get-ChildItem Kestrel-* | ForEach-Object { "$((Get-FileHash $_.Name -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
           ($sums -join "`n") + "`n" | Set-Content SHA256SUMS.txt -NoNewline
@@ -116,7 +189,34 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           V: ${{ steps.ver.outputs.version }}
         run: |
-          gh release create "v$env:V" --draft --verify-tag --title "Kestrel $env:V" --notes-file notes.md (Get-Item "dist/Kestrel-$env:V-Setup.exe") (Get-Item "dist/Kestrel-$env:V-Portable.zip") (Get-Item dist/SHA256SUMS.txt)
+          gh release create "v$env:V" --draft --verify-tag --title "Kestrel $env:V" --notes-file notes.md (Get-Item "dist/Kestrel-$env:V-Setup.exe") (Get-Item "dist/Kestrel-$env:V-Portable.zip") (Get-Item dist/Kestrel-*.tar.gz) (Get-Item dist/SHA256SUMS.txt)
           if ($LASTEXITCODE) { throw 'could not create the release' }
           gh release edit "v$env:V" --draft=false --latest
           if ($LASTEXITCODE) { throw 'could not publish the release' }
+
+  image:
+    name: Server for Docker
+    needs: release
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: server-*
+          path: dist
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
+      - name: Build and publish
+        env:
+          TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          name=ghcr.io/idoraz1/kestrel-server
+          docker buildx build -f server/Dockerfile --platform linux/amd64,linux/arm64 --provenance=false -t "$name:${TAG#v}" -t "$name:latest" --push .
+          docker buildx imagetools inspect "$name:latest"

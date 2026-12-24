@@ -26,6 +26,8 @@ pub struct SendOpts {
     pub sticker: bool,
     /// The message this answers.
     pub quote: Option<Box<StoredMessage>>,
+    /// A video's size, length and preview, when whoever sends it already knows them.
+    pub video: Option<crate::av::VideoInfo>,
 }
 
 /// WhatsApp's "New sticker": the photo fitted into a transparent 512×512
@@ -239,6 +241,21 @@ impl WaHandle {
         core.store.set_favorites(&list)?;
         core.emit(AppEvent::ChatsChanged);
         Ok(())
+    }
+
+    /// Link by phone number instead of scanning: the code to type on the phone, under "Linked
+    /// devices" → "Link with phone number instead".
+    pub async fn link_by_phone(&self, phone: &str) -> Result<String> {
+        let digits: String = phone.chars().filter(char::is_ascii_digit).collect();
+        let digits = digits.trim_start_matches("00");
+        if !(8..=15).contains(&digits.len()) || digits.starts_with('0') {
+            bail!("write the whole number with the country code, like +972 50 123 4567");
+        }
+        let client = self.client()?;
+        let how = whatsapp_rust::pair_code::PairCodeOptions { phone_number: digits.to_string(), ..Default::default() };
+        let code = client.pair_with_code(how).await.map_err(|e| anyhow!("WhatsApp gave no code: {e}"))?;
+        // as the phone shows its boxes: two times four
+        Ok(if code.len() == 8 && code.is_ascii() { format!("{}-{}", &code[..4], &code[4..]) } else { code })
     }
 
     /// Tell the sender we listened to their voice message (blue microphone).
@@ -534,11 +551,13 @@ impl WaHandle {
             msg.image_message = MessageField::some(m);
         } else {
             // Videos carry a preview, their size and length, like the phone sends them.
-            let vinfo = if matches!(kind, MediaType::Video) {
+            let vinfo = if !matches!(kind, MediaType::Video) {
+                None
+            } else if opts.video.is_some() {
+                opts.video.clone()
+            } else {
                 let p = path.to_path_buf();
                 tokio::task::spawn_blocking(move || crate::av::video_info(&p).ok()).await.ok().flatten()
-            } else {
-                None
             };
             let up = client.upload(bytes, kind, Default::default()).await.map_err(|e| anyhow!("upload failed: {e}"))?;
             match kind {
@@ -796,8 +815,12 @@ pub async fn run(core: Arc<Core>) {
         };
 
         let c = core.clone();
-        let bot = Bot::builder()
-            .with_backend(store)
+        let mut bot = Bot::builder().with_backend(store);
+        if crate::web::is_server() {
+            // so you can tell it from your PC under "Linked devices"
+            bot = bot.with_device_props(whatsapp_rust::wacore::store::DevicePropsOverride::new().with_os("Kestrel server"));
+        }
+        let bot = bot
             .on_event(move |event, client| {
                 let core = c.clone();
                 async move { handle_event(&core, &event, &client).await }

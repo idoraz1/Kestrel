@@ -1,6 +1,7 @@
-"""Writes the licences of everything inside kestrel.exe into one text file.
+"""Writes the licences of everything inside Kestrel into one text file.
 
-    python tools/notices.py THIRD-PARTY-NOTICES.txt
+    python tools/notices.py THIRD-PARTY-NOTICES.txt           (kestrel.exe)
+    python tools/notices.py THIRD-PARTY-NOTICES.txt server    (the server for Linux)
 
 Reads `cargo metadata` and the licence files in cargo's own copies of the libraries. Libraries that
 share the same text are listed together. Fails if a library names no licence at all.
@@ -23,10 +24,11 @@ def licence_files(folder, depth=3):
             yield from licence_files(path, depth - 1)
 
 
-def main(out):
+def main(out, server=False):
     cargo = os.environ.get("CARGO", "cargo")
+    which = ["--no-default-features", "--features", "server", "--filter-platform", "x86_64-unknown-linux-gnu"] if server else ["--filter-platform", "x86_64-pc-windows-msvc"]
     meta = json.loads(subprocess.run(
-        [cargo, "metadata", "--format-version", "1", "--locked", "--filter-platform", "x86_64-pc-windows-msvc"],
+        [cargo, "metadata", "--format-version", "1", "--locked", *which],
         cwd=ROOT, check=True, stdout=subprocess.PIPE).stdout)
     packages = {p["id"]: p for p in meta["packages"]}
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
@@ -71,4 +73,4 @@ def main(out):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1])
+    main(sys.argv[1], "server" in sys.argv[2:])

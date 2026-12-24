@@ -6,7 +6,7 @@
 
 use super::*;
 use whatsapp_rust::wacore::proto_helpers::MessageExt;
-use super::extra::{info_block, text_field, wrap_row};
+use super::extra::{info_block, secret_field, text_field, wrap_row};
 use crate::more::{ChatList, LinkPreview};
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -764,7 +764,7 @@ impl KestrelApp {
                 ui.add_space(6.0);
                 label(ui, tr("Enter your password to unlock"), 14.0, MUTED());
                 ui.add_space(16.0);
-                let resp = ui.add(TextEdit::singleline(&mut self.more.lock_input).password(true).desired_width(260.0).margin(Margin::symmetric(12, 9)).hint_text(tr("Password")));
+                let resp = secret_field(ui, &mut self.more.lock_input, tr("Password"), 260.0);
                 resp.request_focus();
                 if self.more.lock_error {
                     ui.add_space(6.0);
@@ -1302,8 +1302,8 @@ impl KestrelApp {
                 ui.add_space(4.0);
                 para(ui, tr("Kept only on this computer. If you forget it, unlink and link Kestrel again."), 12.5, MUTED());
                 ui.add_space(10.0);
-                ui.add(TextEdit::singleline(pass).password(true).hint_text(tr("Password")).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 7)));
-                ui.add(TextEdit::singleline(again).password(true).hint_text(tr("Repeat password")).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 7)));
+                secret_field(ui, pass, tr("Password"), f32::INFINITY);
+                secret_field(ui, again, tr("Repeat password"), f32::INFINITY);
                 let ok = pass.chars().count() >= 4 && pass == again;
                 if !again.is_empty() && pass != again {
                     label(ui, tr("The passwords don't match"), 12.5, DANGER);

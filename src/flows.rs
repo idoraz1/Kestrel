@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use chrono::{Datelike, Local, NaiveDate, Timelike};
+use chrono::{Datelike, NaiveDate, Timelike};
 use serde::{Deserialize, Serialize};
 
 use crate::desk::{BoxMsg, BoxStyle, expand, pick};
@@ -321,7 +321,7 @@ impl Kind {
             Kind::Menu { ways, style: BoxStyle::Poll, .. } if ways.iter().filter(|w| !no(&w.text)).count() == 1 => Some("Add a second option."),
             Kind::Menu { ways, .. } if ways.iter().any(|w| no(&w.text) && !w.steps.is_empty()) => Some("An option has no text."),
             Kind::File { path, .. } if no(path) => Some("Choose a file."),
-            Kind::File { path, .. } if !std::path::Path::new(path).exists() => Some("This file isn't there any more."),
+            Kind::File { path, .. } if !crate::sync::file(path).exists() => Some("This file isn't there any more."),
             Kind::Ask { question, .. } if no(question) => Some("Write the question."),
             Kind::Ask { save, .. } if no(save) => Some("Name the answer, so later blocks can use it."),
             Kind::If { cases, .. } if cases.is_empty() => Some("Add a condition."),
@@ -465,7 +465,7 @@ impl Check {
                 (clean && (8..=15).contains(&d.len())).then(|| if t.starts_with('+') { format!("+{d}") } else { d })
             }
             Check::Date => {
-                let today = Local::now().date_naive();
+                let today = crate::clock::now().date_naive();
                 let low = t.to_lowercase();
                 let d = match low.as_str() {
                     "today" | "היום" => Some(today),
@@ -512,7 +512,7 @@ pub struct Env {
 
 impl Env {
     pub fn at_now() -> Self {
-        let n = Local::now();
+        let n = crate::clock::now();
         Self { now: n.timestamp(), hour: n.hour(), weekday: n.weekday().num_days_from_sunday(), ..Default::default() }
     }
 }

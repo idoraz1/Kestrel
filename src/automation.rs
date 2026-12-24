@@ -75,8 +75,6 @@ pub struct Scheduled {
 
 /// Only messages this fresh trigger a rule: history synced after a reconnect never does.
 const FRESH_SECS: i64 = 600;
-/// "away" means no keyboard or mouse input for this long.
-const AWAY_SECS: u64 = 600;
 
 pub async fn run(core: Arc<Core>) {
     let mut rx = core.events.subscribe();
@@ -85,6 +83,8 @@ pub async fn run(core: Arc<Core>) {
     loop {
         tokio::select! {
             ev = rx.recv() => match ev {
+                // your server answers: this Kestrel only shows it
+                Ok(AppEvent::Message(_) | AppEvent::Vote { .. } | AppEvent::Call { .. }) if !core.runs_here() => {}
                 Ok(AppEvent::Message(m)) => {
                     let (core, last) = (core.clone(), last.clone());
                     tokio::spawn(async move {
@@ -115,8 +115,10 @@ pub async fn run(core: Arc<Core>) {
                 for r in crate::desk::due(&core, chrono::Utc::now().timestamp()) {
                     core.emit(AppEvent::Reminder { chat: r.chat, name: r.chat_name, text: r.text });
                 }
-                crate::flowrun::tick(&core);
-                send_due(&core).await
+                if core.runs_here() {
+                    crate::flowrun::tick(&core);
+                    send_due(&core).await
+                }
             }
         }
     }
@@ -139,7 +141,7 @@ fn pick_rule(core: &Core, m: &Message, last: &std::sync::Mutex<HashMap<(u64, Str
     let cfg = core.cfg();
     let is_group = chat.ends_with("@g.us");
     let text = m.text.to_lowercase();
-    let hour = chrono::Local::now().hour();
+    let hour = crate::clock::now().hour();
     for rule in cfg.automations.iter().filter(|r| r.enabled && !r.text.trim().is_empty()) {
         let in_scope = match rule.scope.as_str() {
             "all" => true,
@@ -149,7 +151,7 @@ fn pick_rule(core: &Core, m: &Message, last: &std::sync::Mutex<HashMap<(u64, Str
         let keyword_ok = rule.keywords.iter().all(|k| k.trim().is_empty())
             || rule.keywords.iter().any(|k| !k.trim().is_empty() && text.contains(&k.trim().to_lowercase()));
         let time_ok = match rule.when.as_str() {
-            "away" => crate::ui::idle_secs() >= AWAY_SECS,
+            "away" => crate::away::away(),
             "hours" => in_hours(hour, rule.from_hour, rule.to_hour),
             _ => true,
         };

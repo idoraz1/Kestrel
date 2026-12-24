@@ -1216,6 +1216,14 @@ impl Store {
         Ok(())
     }
 
+    /// The chats you locked.
+    pub fn locked_chats(&self) -> Result<Vec<String>> {
+        self.with(|conn| {
+            let mut st = conn.prepare_cached("SELECT jid FROM chats WHERE locked<>0 ORDER BY jid")?;
+            st.query_map([], |r| r.get(0))?.collect()
+        })
+    }
+
     pub fn set_pinned_msg(&self, chat: &str, id: &str) -> Result<()> {
         self.with(|c| c.execute("UPDATE chats SET pinned_msg=?2 WHERE jid=?1", params![chat, id]))?;
         Ok(())

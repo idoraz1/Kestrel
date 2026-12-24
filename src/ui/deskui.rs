@@ -341,7 +341,7 @@ impl KestrelApp {
             if stopped {
                 para(ui, tr("They asked automatic messages to stop, so no flow starts here."), 13.0, TEXT());
                 if btn(ui, tr("Allow again")).clicked() {
-                    self.core.runs.change(|r| r.paused.remove(jid));
+                    crate::flowrun::allow_again(&self.core, jid);
                 }
                 ui.add_space(4.0);
             }

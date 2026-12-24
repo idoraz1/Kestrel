@@ -320,7 +320,7 @@ impl KestrelApp {
         let jid = self.selected.clone().unwrap_or_default();
         let text = crate::desk::fill(&q.text, &self.core, &jid);
         if !q.file.is_empty() {
-            let p = std::path::PathBuf::from(&q.file);
+            let p = crate::sync::file(&q.file);
             if p.exists() {
                 self.composer = text;
                 self.add_files_to_send(vec![p]);

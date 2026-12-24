@@ -71,7 +71,7 @@ pub fn ignore(word: &str) {
 #[cfg(windows)]
 mod imp {
     use windows::Win32::Globalization::{ISpellChecker, ISpellCheckerFactory, ISpellingError, SpellCheckerFactory, CORRECTIVE_ACTION_NONE};
-    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::System::Com::{CoCreateInstance, CoIncrementMTAUsage, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
     use windows::core::{PCWSTR, PWSTR, w};
 
     pub struct Checkers {
@@ -88,6 +88,10 @@ mod imp {
             // SAFETY: plain COM calls on this thread; a second CoInitializeEx on a
             // thread that already has COM just returns S_FALSE or a mode error, both fine.
             unsafe {
+                // Without this, Windows unloads the spell checker as soon as the last thread
+                // that uses COM ends, and a thread that still runs in it crashes Kestrel.
+                static KEEP: std::sync::Once = std::sync::Once::new();
+                KEEP.call_once(|| drop(CoIncrementMTAUsage()));
                 let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
                 let Ok(f) = CoCreateInstance::<_, ISpellCheckerFactory>(&SpellCheckerFactory, None, CLSCTX_INPROC_SERVER) else {
                     return Self { en: None, he: None };

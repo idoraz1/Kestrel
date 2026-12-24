@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::{RwLock, RwLockReadGuard};
 
 use anyhow::Result;
-use chrono::{Local, Timelike};
+use chrono::Timelike;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::core::Core;
@@ -15,21 +15,28 @@ use crate::core::Core;
 /// A value kept in one JSON file, written whenever it changes.
 pub struct Saved<T> {
     path: PathBuf,
+    /// There was no file, or not one that could be read, so this began empty.
+    pub fresh: bool,
     data: RwLock<T>,
 }
 
 impl<T: Serialize + DeserializeOwned + Default> Saved<T> {
     pub fn open(path: PathBuf) -> Self {
+        let mut fresh = false;
         let data = match std::fs::read_to_string(&path) {
             Ok(raw) => serde_json::from_str(&raw).unwrap_or_else(|e| {
+                fresh = true;
                 // Never write an empty file over one we couldn't read: keep it beside the new one.
                 log::error!("reading {}: {e}", path.display());
                 let _ = std::fs::copy(&path, path.with_extension("unreadable.json"));
                 T::default()
             }),
-            Err(_) => T::default(),
+            Err(_) => {
+                fresh = true;
+                T::default()
+            }
         };
-        Self { path, data: RwLock::new(data) }
+        Self { path, fresh, data: RwLock::new(data) }
     }
 
     pub fn get(&self) -> RwLockReadGuard<'_, T> {
@@ -388,7 +395,7 @@ pub fn phone_of(jid: &str) -> String {
 /// Fill a text's {fields}. `more` knows the saved answers. In one pass, so an answer that has
 /// braces in it is only ever text.
 pub fn expand(text: &str, name: &str, phone: &str, hebrew: bool, more: &dyn Fn(&str) -> Option<String>) -> String {
-    let now = Local::now();
+    let now = crate::clock::now();
     // a chat without a saved name shows its number: "Hi +972…" would look odd
     let name = if name.chars().any(char::is_alphabetic) { name } else { "" };
     let mut out = String::with_capacity(text.len());
@@ -445,6 +452,17 @@ pub fn due(core: &Core, now: i64) -> Vec<Reminder> {
     }
     let answered = |r: &Reminder| r.unless_reply && core.store.messages_since(r.made, Some(&r.chat), 200).unwrap_or_default().iter().any(|m| !m.from_me && m.kind != "system");
     let (gone, show): (Vec<_>, Vec<_>) = ready.into_iter().partition(|r| answered(r));
+    if crate::web::is_server() {
+        // your PC marks them when it shows them; the web page says it once
+        static SAID: std::sync::Mutex<Vec<u64>> = std::sync::Mutex::new(Vec::new());
+        let mut said = SAID.lock().unwrap_or_else(|p| p.into_inner());
+        if !gone.is_empty() {
+            core.desk.change(|d| d.reminders.retain(|r| !gone.iter().any(|g| g.id == r.id)));
+        }
+        let new: Vec<Reminder> = show.into_iter().filter(|r| !said.contains(&r.id)).collect();
+        said.extend(new.iter().map(|r| r.id));
+        return new;
+    }
     core.desk.change(|d| {
         d.reminders.retain(|r| !gone.iter().any(|g| g.id == r.id));
         d.reminders.iter_mut().filter(|r| show.iter().any(|s| s.id == r.id)).for_each(|r| r.due = true);

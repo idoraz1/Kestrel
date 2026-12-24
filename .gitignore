@@ -8,6 +8,8 @@
 *.log
 config.json
 desk.json
+web.json
+server.json
 flows.json
 flow_runs.json
 .env

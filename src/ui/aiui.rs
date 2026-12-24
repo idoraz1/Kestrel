@@ -3,7 +3,7 @@
 //! scheduled messages).
 
 use super::*;
-use super::extra::{fixed_child, text_field, wrap_row};
+use super::extra::{fixed_child, secret_field, text_field, wrap_row};
 use crate::automation::{Rule, Scheduled};
 
 #[derive(Default)]
@@ -19,7 +19,7 @@ pub(super) struct AiState {
     pub rule_edit: Option<Rule>,
     pub keywords_text: String,
     /// AI page tab: 0 auto-replies, 1 scheduled, 2 Claude settings, 3 flows, 4 quick replies
-    /// and message boxes, 5 the board and reminders.
+    /// and message boxes, 5 the board and reminders, 6 the always-on server.
     pub tab: usize,
 }
 
@@ -269,6 +269,7 @@ impl KestrelApp {
             (0, n(tr("Auto-replies"), rules_on)),
             (1, n(tr("Scheduled"), self.core.cfg().scheduled.len())),
             (2, tr("Claude").to_string()),
+            (super::serverui::TAB, tr("Always on").to_string()),
         ];
         wrap_row(ui, |ui| {
             for (i, t) in tabs {
@@ -278,6 +279,7 @@ impl KestrelApp {
             }
         });
         ui.add_space(22.0);
+        self.server_line(ui);
     }
 
     /// In the chat's AI panel: let Claude answer this one chat while you're away.
@@ -330,7 +332,7 @@ impl KestrelApp {
                 para(ui, tr("Kestrel uses Claude for summaries, reply suggestions, translation, rewriting and AI auto-replies. Paste a Claude API key from console.anthropic.com, or leave it empty to use ANTHROPIC_API_KEY or an `ant auth login` sign-in on this PC."), 13.0, MUTED());
                 ui.add_space(8.0);
                 let mut key = cfg.ai_api_key.clone();
-                let r = ui.add(TextEdit::singleline(&mut key).password(true).hint_text(tr("API key (optional)")).desired_width(f32::INFINITY).margin(Margin::symmetric(10, 7)));
+                let r = secret_field(ui, &mut key, tr("API key (optional)"), f32::INFINITY);
                 if r.changed() {
                     self.core.update_config(|c| c.ai_api_key = key.trim().to_string());
                 }
@@ -381,6 +383,7 @@ impl KestrelApp {
                             3 => return self.flows_page(ui),
                             4 => return self.quick_page(ui),
                             5 => return self.board_page(ui),
+                            super::serverui::TAB => return self.server_page(ui),
                             _ => {}
                         }
                         if self.ai.tab == 2 {

@@ -8,6 +8,14 @@ repository = "https://github.com/idoraz1/Kestrel"
 readme = "README.md"
 publish = false
 
+[features]
+default = ["desktop"]
+# "desktop": the window, calls, sound and everything else that needs Windows.
+# "server" (`--no-default-features --features server`): for a computer that's always on, mostly Linux:
+# the WhatsApp connection, flows, the agent API and the web page, without a window.
+desktop = ["dep:eframe", "dep:egui", "dep:epaint", "dep:rfd", "dep:notify-rust", "dep:raw-window-handle", "dep:ab_glyph", "dep:emojis", "dep:iana-time-zone", "dep:unicode-bidi", "dep:unicode-segmentation"]
+server = ["dep:chrono-tz"]
+
 [build-dependencies]
 # The icon and version details of kestrel.exe.
 winresource = { version = "0.1.34", default-features = false }
@@ -16,37 +24,42 @@ winresource = { version = "0.1.34", default-features = false }
 anyhow = "1.0.105"
 axum = { version = "0.8.9", features = ["ws"] }
 chrono = "0.4.46"
-eframe = "0.38.1"
-egui = "0.38.1"
+# Your time zone, on a server that is somewhere else; and what it's called on this PC.
+chrono-tz = { version = "0.10", optional = true }
+iana-time-zone = { version = "0.1", optional = true }
+# How the web page's password is kept.
+argon2 = "0.5"
+eframe = { version = "0.38.1", optional = true }
+egui = { version = "0.38.1", optional = true }
 # Color emoji (Segoe UI Emoji's COLR glyphs) instead of flat outlines.
-epaint = { version = "0.38.1", features = ["color_fonts"] }
+epaint = { version = "0.38.1", features = ["color_fonts"], optional = true }
 env_logger = "0.11.13"
 futures = "0.3.34"
 log = "0.4.35"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 qrcode = "0.15.0"
-rfd = "0.15"
+rfd = { version = "0.15", optional = true }
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["full"] }
-unicode-bidi = "0.3.18"
-unicode-segmentation = "1"
+unicode-bidi = { version = "0.3.18", optional = true }
+unicode-segmentation = { version = "1", optional = true }
 ureq = "3.6.0"
 sha2 = "0.11"
 # The agent token.
 getrandom = "0.4"
-notify-rust = "4"
+notify-rust = { version = "4", optional = true }
 # "voip": WhatsApp's own call engine, for voice calls.
 whatsapp-rust = { version = "0.9", features = ["voip"] }
 async-channel = "2.5"
 # Emoji names, for searching them (":heart") and for the picker's categories.
-emojis = "0.9"
+emojis = { version = "0.9", optional = true }
 # The main window's handle, for the unread badge on its taskbar button.
-raw-window-handle = "0.6"
+raw-window-handle = { version = "0.6", optional = true }
 anthropic = "0.3"
 # Text on edited photos (already used by the font stack).
-ab_glyph = "0.2"
+ab_glyph = { version = "0.2", optional = true }
 # Voice notes: Ogg/Opus like WhatsApp's (libopus, built from source by opusic-sys).
 opus = "0.4"
 ogg = "0.9"

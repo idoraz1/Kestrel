@@ -4,6 +4,12 @@ What's new in Kestrel, for the people who use it. Versions follow [Semantic Vers
 
 ## [Unreleased]
 
+New:
+
+- **Always on:** a small server of your own keeps flows, auto-replies and scheduled messages running while your PC is off. **AI → Always on** makes one in your Fly.io account with a few clicks, or connects to any Linux machine you have. [The guide](docs/SERVER.md) has the choices and what they cost
+- **Kestrel in a browser:** your chats, files, voice messages, approvals and flows from any computer or phone, on your server or on this PC, in English and Hebrew
+- Kestrel server for Linux (x64 and arm64) and as a Docker image
+
 ## [0.1.2] - 2026-12-23
 
 Fixed:

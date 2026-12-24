@@ -68,7 +68,7 @@ pub fn transcript(core: &Core, msgs: &[Message]) -> String {
         };
         let body = if m.text.is_empty() { format!("[{}]", m.kind) } else { m.text.replace('\n', " ") };
         let when = chrono::DateTime::from_timestamp(m.ts, 0)
-            .map(|t| t.with_timezone(&chrono::Local).format("%d/%m %H:%M").to_string())
+            .map(|t| crate::clock::here(t).format("%d/%m %H:%M").to_string())
             .unwrap_or_default();
         out.push_str(&format!("[{when}] {who}: {body}\n"));
     }

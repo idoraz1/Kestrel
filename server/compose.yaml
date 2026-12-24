@@ -1,0 +1,11 @@
+# docker compose up -d, then docker compose logs to see the setup code.
+services:
+  kestrel:
+    image: ghcr.io/idoraz1/kestrel-server:latest
+    restart: unless-stopped
+    ports: ["127.0.0.1:7777:7777"]
+    environment:
+      TZ: Etc/UTC   # your time zone, like Asia/Jerusalem
+    volumes: ["kestrel:/data"]
+volumes:
+  kestrel:

@@ -127,6 +127,11 @@ pub struct Config {
     pub suggest_replies: bool,
     /// Message boxes may use WhatsApp Business buttons (experimental, see boxes).
     pub biz_buttons: bool,
+    /// Flows, auto-replies and scheduled messages run in this Kestrel. Off on your PC while your
+    /// always-on server does it, so people never get two answers.
+    pub runs_here: bool,
+    /// On a server: your time zone, like "Asia/Jerusalem".
+    pub time_zone: String,
 }
 
 impl Default for Config {
@@ -176,6 +181,8 @@ impl Default for Config {
             recent_emoji: Vec::new(),
             suggest_replies: true,
             biz_buttons: false,
+            runs_here: true,
+            time_zone: String::new(),
             call_mic: String::new(),
             call_speaker: String::new(),
         }
@@ -184,7 +191,7 @@ impl Default for Config {
 
 pub fn random_token() -> String {
     let mut b = [0u8; 32];
-    getrandom::fill(&mut b).expect("Windows' random numbers");
+    getrandom::fill(&mut b).expect("the system's random numbers");
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
@@ -199,7 +206,10 @@ impl Config {
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
-        std::fs::write(path, serde_json::to_string_pretty(self)?)?;
+        // through a second file, so a crash half way never leaves a broken one
+        let tmp = path.with_extension("tmp");
+        std::fs::write(&tmp, serde_json::to_string_pretty(self)?)?;
+        std::fs::rename(&tmp, path)?;
         Ok(())
     }
 }
@@ -238,7 +248,11 @@ pub enum AppEvent {
     Update,
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// Approvals that wait on your server have ids from here on.
+#[cfg(feature = "desktop")]
+pub const FAR: u64 = 1 << 52;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PendingSend {
     pub id: u64,
     pub to: String,
@@ -247,7 +261,7 @@ pub struct PendingSend {
     pub agent: String,
     pub created: i64,
     /// Sent as a reply to this message (id in `to`), when set.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", default)]
     pub reply_to: Option<String>,
 }
 
@@ -277,6 +291,14 @@ pub struct Core {
     /// The flows you built, and the chats they're running in.
     pub flows: crate::desk::Saved<crate::flowrun::Flows>,
     pub runs: crate::desk::Saved<crate::flowrun::Runs>,
+    /// The web page's password, who signed in, and news for your PC.
+    pub web: crate::desk::Saved<crate::web::Door>,
+    /// When someone last typed a wrong password there.
+    pub wrong_tries: Mutex<Vec<std::time::Instant>>,
+    /// Your always-on server, if you have one (see `link.rs`).
+    pub link: crate::desk::Saved<crate::sync::Link>,
+    /// Messages that wait for your approval on that server. Their ids start at `FAR`.
+    pub far_pending: Mutex<Vec<PendingSend>>,
     pub data_dir: PathBuf,
     pub events: broadcast::Sender<AppEvent>,
     pub config: RwLock<Config>,
@@ -290,6 +312,8 @@ pub struct Core {
     lids: RwLock<HashMap<String, String>>,
     /// Who people are, until a name changes (`Store::names_rev`).
     people: RwLock<(u64, HashMap<String, Person>)>,
+    /// Itself, for work that goes on in the background.
+    me: std::sync::Weak<Core>,
 }
 
 /// Who someone is, as far as we know.
@@ -336,14 +360,20 @@ impl Core {
     pub fn new(data_dir: PathBuf, rt: tokio::runtime::Handle) -> Result<Arc<Self>> {
         std::fs::create_dir_all(&data_dir)?;
         let store = Store::open(&data_dir.join("kestrel.db"))?;
+        let no_config = !data_dir.join("config.json").exists();
         let config = Config::load_or_create(&data_dir.join("config.json"))?;
         let (events, _) = broadcast::channel(4096);
         let lids = store.lid_map()?.into_iter().collect();
-        Ok(Arc::new(Self {
+        let core = Arc::new_cyclic(|me| Self {
+            me: me.clone(),
             store,
             desk: crate::desk::Saved::open(data_dir.join("desk.json")),
             flows: crate::desk::Saved::open(data_dir.join("flows.json")),
             runs: crate::desk::Saved::open(data_dir.join("flow_runs.json")),
+            web: crate::desk::Saved::open(data_dir.join("web.json")),
+            wrong_tries: Mutex::new(Vec::new()),
+            link: crate::desk::Saved::open(data_dir.join("server.json")),
+            far_pending: Mutex::new(Vec::new()),
             data_dir,
             events,
             config: RwLock::new(config),
@@ -355,7 +385,15 @@ impl Core {
             agent_sends: Mutex::new(VecDeque::new()),
             lids: RwLock::new(lids),
             people: Default::default(),
-        }))
+        });
+        if no_config || core.desk.fresh || core.flows.fresh {
+            crate::sync::began_empty(&core, no_config);
+        }
+        Ok(core)
+    }
+
+    pub fn me(&self) -> Option<Arc<Self>> {
+        self.me.upgrade()
     }
 
     /// Map a hidden ID to its phone-number JID when we know it.
@@ -417,6 +455,11 @@ impl Core {
 
     pub fn cfg(&self) -> Config {
         self.config.read().unwrap().clone()
+    }
+
+    /// Whether flows, rules and scheduled messages run in this Kestrel.
+    pub fn runs_here(&self) -> bool {
+        self.config.read().unwrap().runs_here
     }
 
     pub fn update_config(&self, f: impl FnOnce(&mut Config)) {
@@ -615,10 +658,19 @@ impl Core {
     }
 
     pub fn pending(&self) -> Vec<PendingSend> {
-        self.pending.lock().unwrap().clone()
+        let mut v = self.pending.lock().unwrap().clone();
+        v.extend(self.far_pending.lock().unwrap().iter().cloned());
+        v
     }
 
     pub async fn resolve_pending(&self, id: u64, approve: bool) -> Result<()> {
+        #[cfg(feature = "desktop")]
+        if id >= FAR {
+            crate::link::answer_pending(self, id - FAR, approve).await?;
+            self.far_pending.lock().unwrap().retain(|p| p.id != id);
+            self.emit(AppEvent::PendingChanged);
+            return Ok(());
+        }
         let item = {
             let mut p = self.pending.lock().unwrap();
             let idx = p.iter().position(|x| x.id == id).ok_or_else(|| anyhow!("no pending message {id}"))?;

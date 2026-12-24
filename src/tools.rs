@@ -752,8 +752,8 @@ pub async fn call(core: &Arc<Core>, actor: &Actor, name: &str, args: &Value) -> 
         }
         "post_status" => {
             core.agent_send_gate(&actor, "post this status")?;
-            if let Some(p) = s(args, "path") {
-                core.wa.post_media_status(core, std::path::Path::new(p), s(args, "caption").unwrap_or("")).await?;
+            if s(args, "path").is_some() {
+                core.wa.post_media_status(core, &file_arg(core, args)?, s(args, "caption").unwrap_or("")).await?;
             } else {
                 core.wa.post_status(core, req(args, "text")?, 0xFF1E6E4F).await?;
             }
@@ -998,6 +998,11 @@ pub async fn call(core: &Arc<Core>, actor: &Actor, name: &str, args: &Value) -> 
 fn file_arg(core: &Core, args: &Value) -> Result<PathBuf> {
     if let Some(p) = s(args, "path") {
         let p = PathBuf::from(p);
+        // On a server the caller is on another computer: only files Kestrel has for messages, never
+        // the session, the settings or anything else on that machine.
+        if cfg!(not(feature = "desktop")) && !["media", "outgoing"].iter().any(|d| p.canonicalize().is_ok_and(|p| core.data_dir.join(d).canonicalize().is_ok_and(|d| p.starts_with(d)))) {
+            bail!("this is a server, so 'path' can only be a file from download_media. Use 'url', or 'base64' with 'filename'");
+        }
         if !p.is_file() {
             bail!("no file at {}", p.display());
         }
@@ -1016,7 +1021,7 @@ fn file_arg(core: &Core, args: &Value) -> Result<PathBuf> {
             bail!("url must start with http:// or https://");
         }
         let name = s(args, "filename").map(str::to_string).unwrap_or_else(|| url.split(['?', '#']).next().unwrap_or("").rsplit('/').next().unwrap_or("file").to_string());
-        let mut resp = ureq::get(url).call().map_err(|e| anyhow!("download failed: {e}"))?;
+        let mut resp = crate::net::agent(120).get(url).call().map_err(|e| anyhow!("download failed: {e}"))?;
         let bytes = resp.body_mut().with_config().limit(100 * 1024 * 1024).read_to_vec().map_err(|e| anyhow!("download failed: {e}"))?;
         let path = dir.join(format!("{stamp}-{}", safe(&name)));
         std::fs::write(&path, bytes)?;
@@ -1052,7 +1057,7 @@ fn flow_from_agent(v: &Value) -> Result<crate::flows::Flow> {
 }
 
 /// Standard or URL-safe base64, padding optional, whitespace ignored.
-fn base64_decode(s: &str) -> Option<Vec<u8>> {
+pub(crate) fn base64_decode(s: &str) -> Option<Vec<u8>> {
     let s = s.split_once(";base64,").map(|(_, d)| d).unwrap_or(s); // data: URLs
     let mut out = Vec::with_capacity(s.len() * 3 / 4);
     let (mut acc, mut bits) = (0u32, 0u32);

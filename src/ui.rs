@@ -28,6 +28,7 @@ mod pdfview;
 mod people;
 mod rich;
 mod sendmedia;
+mod serverui;
 mod smallui;
 pub(crate) mod text;
 mod windows;
@@ -349,6 +350,7 @@ pub struct KestrelApp {
     notif: NotifState,
     /// Claude features and the Automations editor.
     ai: aiui::AiState,
+    server: serverui::ServerUi,
     /// Ctrl+Alt+E: open the emoji panel on the next frame.
     open_emoji: bool,
     mentions: Vec<(String, String)>,
@@ -514,6 +516,7 @@ impl KestrelApp {
             typing_sent: None,
             notif: NotifState::default(),
             ai: aiui::AiState::default(),
+            server: serverui::ServerUi::default(),
             link_cards: HashMap::new(),
             member_search: String::new(),
             open_emoji: false,
@@ -6465,36 +6468,7 @@ fn show_toast(title: String, body: String, sound: bool) {
     });
 }
 
-/// Seconds since the last keyboard or mouse input anywhere on the PC.
-#[cfg(windows)]
-pub(crate) fn idle_secs() -> u64 {
-    #[repr(C)]
-    struct LastInputInfo {
-        cb_size: u32,
-        dw_time: u32,
-    }
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        fn GetLastInputInfo(plii: *mut LastInputInfo) -> i32;
-    }
-    #[link(name = "kernel32")]
-    unsafe extern "system" {
-        fn GetTickCount() -> u32;
-    }
-    let mut info = LastInputInfo { cb_size: std::mem::size_of::<LastInputInfo>() as u32, dw_time: 0 };
-    // SAFETY: plain Win32 calls with a correctly sized struct.
-    unsafe {
-        if GetLastInputInfo(&mut info) == 0 {
-            return 0;
-        }
-        (GetTickCount().wrapping_sub(info.dw_time) / 1000) as u64
-    }
-}
-
-#[cfg(not(windows))]
-pub(crate) fn idle_secs() -> u64 {
-    0
-}
+pub(crate) use crate::away::idle_secs;
 
 /// Writes a pasted clipboard image to `<data>/outgoing/pasted-<time>.png`.
 fn save_pasted(data_dir: &std::path::Path, img: &egui::ColorImage) -> anyhow::Result<std::path::PathBuf> {

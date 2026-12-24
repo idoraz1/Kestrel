@@ -205,3 +205,18 @@ Status:
 - [x] Can keep running next to the clock when the window is closed (off by default; Settings → Notifications) · unread count on the taskbar button
 - [x] 75 agent tools (was 10), the same over MCP and REST (`GET /api/tools`, `POST /api/tools/<name>`), each marked read / send / destructive
 - [c] Agent modes enforced on every tool: read-only can't send; "Approve sends" queues text (replies too) for you and refuses anything else; delete/leave/block need full control
+- [x] AI → Always on: connect to your own server, link it, choose where flows run, its approvals show here too; and Kestrel in a browser on this PC · [c] making, updating and deleting a server on Fly.io (tested against a pretend Fly.io; needs a real account)
+- [x] A lost or damaged flows file on the PC or the server never deletes the other side's flows
+
+## 11. Kestrel in a browser (`web/`, on your server or this PC)
+- [x] Sign in · first set-up with the code from the log · [c] linking WhatsApp with a QR or a code for the phone
+- [x] Chats: search (chats, people, messages), All · Unread · Favorites · Groups · Archived, right-click for pin, mute, archive, favorite and read/unread
+- [x] Conversation: older messages, day lines, ticks, quotes (click to go there, also from a private reply to its group), reactions, edited, forwarded, deleted, links and *formatting* · [c] photos and videos in a viewer, voice messages, files, stickers, polls and message boxes you can answer, locations
+- [x] Write: reply (double-click too), `/` for quick replies, forward to several chats, a message's menu (hold it on a phone) · [c] sending itself needs your account: edit, files by button, drop or paste with a caption, voice messages, star, delete, react
+- [x] In a chat's menu: start a flow, schedule a message, reminder, private notes and board column
+- [x] Flows and auto-replies on and off, what's running, scheduled messages, reminders
+- [x] Agents: approvals, mode and send limit, address and token, webhooks, activity
+- [x] Settings: language, notifications, Claude key, where you're signed in, password, unlink
+- [x] English and Hebrew, light and dark, phone layout
+- [-] Calls, status, channels, communities, building flows: in Kestrel for Windows
+- [-] Locked chats: they don't show here at all

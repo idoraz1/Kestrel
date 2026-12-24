@@ -7,7 +7,6 @@
 //! itself, and always count against the per-minute limit.
 
 use std::collections::{BTreeMap, HashMap};
-use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -116,9 +115,26 @@ fn end(core: &Core, run: &Run, finished: bool) {
 
 /// You (or an agent) stop the flow in a chat.
 pub fn stop(core: &Core, chat: &str) -> bool {
+    #[cfg(feature = "desktop")]
+    crate::link::stop_there(core, chat, false);
     let had = core.runs.change(|r| r.runs.remove(chat).is_some());
     core.emit(AppEvent::ChatsChanged);
     had
+}
+
+/// They asked to stop once; you say it's fine again.
+pub fn allow_again(core: &Core, chat: &str) {
+    #[cfg(feature = "desktop")]
+    crate::link::stop_there(core, chat, true);
+    core.runs.change(|r| r.paused.remove(chat));
+    core.emit(AppEvent::ChatsChanged);
+}
+
+/// Say something to you: a note from a flow, or what went wrong in one.
+fn tell(core: &Core, chat: &str, text: String) {
+    let name = core.display_name(chat);
+    crate::web::keep_notice(core, chat, &name, &text);
+    core.emit(AppEvent::Reminder { chat: chat.to_string(), name, text });
 }
 
 fn actor(f: &Flow, run: &Run) -> Actor {
@@ -134,7 +150,7 @@ async fn env(core: &Core, f: &Flow, chat: &str) -> Env {
         phone: crate::desk::phone_of(chat),
         hebrew: core.cfg().language == "he",
         saved: core.store.is_saved_contact(chat),
-        away: crate::ui::idle_secs() >= 600,
+        away: crate::away::away(),
         stage: core.desk.get().card(chat).stage,
         lists,
         ..Env::at_now()
@@ -306,6 +322,12 @@ pub fn start(core: &Arc<Core>, id: u64, chat: &str, by_me: bool, vars: BTreeMap<
             bail!("this person asked automatic messages to stop");
         }
     }
+    // flows run on your server: it starts there
+    #[cfg(feature = "desktop")]
+    if !core.runs_here() {
+        crate::link::start_there(core, id, chat, by_me, vars);
+        return Ok(());
+    }
     let (core, chat) = (core.clone(), chat.to_string());
     core.rt.clone().spawn(async move {
         let lock = chat_lock(&chat);
@@ -399,7 +421,7 @@ async fn heard(core: &Arc<Core>, f: &Flow, mut run: Run, text: &str) {
 fn failed(core: &Core, f: &Flow, run: &Run, e: &anyhow::Error) {
     core.audit(&actor(f, run), "flow failed", &format!("{}: {e}", core.display_name(&run.chat)));
     end(core, run, false);
-    core.emit(AppEvent::Reminder { chat: run.chat.clone(), name: core.display_name(&run.chat), text: format!("⚠ {}: {e}", f.name) });
+    tell(core, &run.chat, format!("⚠ {}: {e}", f.name));
 }
 
 /// Go on until it has to wait or it's over. The caller holds the chat's lock.
@@ -502,7 +524,7 @@ async fn perform(core: &Arc<Core>, f: &Flow, run: &mut Run, act: Act) -> Result<
         }
         Act::File { path, caption } => {
             room(core, run).await?;
-            let id = core.send_file(actor(f, run), &chat, Path::new(&path), &caption).await?;
+            let id = core.send_file(actor(f, run), &chat, &crate::sync::file(&path), &caption).await?;
             run.sent.push(id);
         }
         Act::Claude(how) => {
@@ -525,7 +547,7 @@ async fn perform(core: &Arc<Core>, f: &Flow, run: &mut Run, act: Act) -> Result<
         Act::Stage(s) => core.desk.change(|d| d.set_stage(&chat, &s)),
         Act::Note(t) => core.desk.change(|d| {
             d.edit_card(&chat, |c| {
-                let line = format!("{}  {t}", chrono::Local::now().format("%d/%m %H:%M"));
+                let line = format!("{}  {t}", crate::clock::now().format("%d/%m %H:%M"));
                 c.note = if c.note.trim().is_empty() { line } else { format!("{}\n{line}", c.note.trim_end()) };
             })
         }),
@@ -539,7 +561,7 @@ async fn perform(core: &Arc<Core>, f: &Flow, run: &mut Run, act: Act) -> Result<
             let r = Reminder { id: crate::automation::next_id(), chat_name: core.display_name(&chat), chat, text, at: now() + i64::from(minutes) * 60, made: now(), unless_reply, due: false };
             core.desk.change(|d| d.reminders.push(r));
         }
-        Act::Notify(t) => core.emit(AppEvent::Reminder { name: core.display_name(&chat), chat, text: if t.is_empty() { f.name.clone() } else { t } }),
+        Act::Notify(t) => tell(core, &chat, if t.is_empty() { f.name.clone() } else { t }),
         Act::React(e) => {
             if !run.heard_id.is_empty() {
                 core.react(actor(f, run), &chat, &run.heard_id, &e).await?;
@@ -550,7 +572,7 @@ async fn perform(core: &Arc<Core>, f: &Flow, run: &mut Run, act: Act) -> Result<
         Act::HandOver(t) => {
             core.runs.change(|r| r.paused.insert(chat.clone(), now() + PAUSE_SECS));
             core.audit(&actor(f, run), "handed over", &core.display_name(&chat));
-            core.emit(AppEvent::Reminder { name: core.display_name(&chat), chat, text: if t.is_empty() { "✋".into() } else { format!("✋ {t}") } });
+            tell(core, &chat, if t.is_empty() { "✋".into() } else { format!("✋ {t}") });
         }
         Act::Flow(_) => {}
     }
@@ -572,7 +594,7 @@ fn usable(core: &Core, run: &Run, mut b: BoxMsg) -> BoxMsg {
 /// GET, or POST with a JSON body. The answer's text, at most 256 KB, within 15 seconds.
 async fn ask_web(url: String, body: String) -> Result<String> {
     tokio::task::spawn_blocking(move || {
-        let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(15))).build().into();
+        let agent = crate::net::agent(15);
         let mut res = if body.trim().is_empty() { agent.get(&url).call() } else { agent.post(&url).header("content-type", "application/json").send(&body) }.map_err(|e| anyhow!("the web request failed: {e}"))?;
         res.body_mut().with_config().limit(256 * 1024).read_to_string().map_err(|e| anyhow!("the web request failed: {e}"))
     })

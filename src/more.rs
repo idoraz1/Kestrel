@@ -42,12 +42,12 @@ pub fn first_link(text: &str) -> Option<String> {
 /// before sending a link. Blocking: run it off the UI thread.
 pub fn fetch_preview(link: &str) -> Result<LinkPreview> {
     let url = if link.starts_with("http") { link.to_string() } else { format!("https://{link}") };
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(8)))
-        .max_redirects(5)
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Kestrel link preview")
-        .build()
-        .into();
+    let agent = crate::net::build(
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(8)))
+            .max_redirects(5)
+            .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) Kestrel link preview"),
+    );
     let mut resp = agent.get(&url).header("Accept", "text/html,application/xhtml+xml").call()?;
     let ctype = resp.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase();
     if !ctype.is_empty() && !ctype.contains("html") {
