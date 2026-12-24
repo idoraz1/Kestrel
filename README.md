@@ -48,7 +48,7 @@ You need Windows 10 (1809) or newer, 64-bit.
 
 Kestrel is free, and everything in it is free for everyone. Good bug reports and a ⭐ help a lot.
 
-A Buy Me a Coffee link is coming here soon. Payments will happen on that page, and Kestrel never sees them.
+If you'd like to give something back, you can [buy its maker a coffee on Ko-fi](https://ko-fi.com/kestrelapp). Payments happen on that page, and Kestrel never sees them.
 
 ## Always on
 
