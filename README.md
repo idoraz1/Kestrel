@@ -18,7 +18,7 @@ A fast, native WhatsApp client for Windows, with a built-in API for AI agents an
 - **English and [Hebrew](docs/img/hebrew.png):** the whole app, right to left included, whatever language your phone uses.
 - **AI when you ask for it:** summaries, suggested replies and translation with your own Claude API key.
 - **Flows, boards and reminders:** automatic conversations built from blocks, quick replies, private notes and follow-ups.
-- **Always on, if you like:** a [small server of your own](docs/SERVER.md) keeps flows and scheduled messages running while your PC is off, and opens your chats in any browser.
+- **Always on, if you like:** a [small server of your own](docs/SERVER.md) keeps flows and scheduled messages running while your PC is off, and opens Kestrel in any browser, on your phone too.
 - **For AI agents:** 75 tools over MCP and REST, live events and webhooks. You choose whether agents may send, must ask first, or can only read.
 
 | Flows | Agents & MCP |

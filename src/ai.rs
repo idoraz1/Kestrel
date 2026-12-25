@@ -26,7 +26,17 @@ pub const MODELS: [(&str, &str); 3] = [
 fn client(core: &Core) -> Result<Client> {
     let key = core.cfg().ai_api_key.trim().to_string();
     let c = if key.is_empty() { Client::from_env() } else { Client::new(key) };
-    c.map_err(|e| anyhow!("Claude isn't set up: {e}. Add an API key in Settings → AI."))
+    c.map_err(|e| anyhow!("Claude: {e}"))
+}
+
+/// What went wrong, in words a person can use.
+fn say(e: anthropic::CallError) -> anyhow::Error {
+    match e {
+        anthropic::CallError::Request(anthropic::error::RequestError::MissingCredentials { .. }) => {
+            anyhow!("Claude isn't set up yet. Add your key on the AI page, under Claude")
+        }
+        e => anyhow!("Claude: {e}"),
+    }
 }
 
 /// One request to Claude: a system prompt and a user turn; returns the reply text.
@@ -41,7 +51,7 @@ pub async fn complete(core: &Core, system: &str, user: String, max_tokens: i64) 
         // If a safety classifier declines, let the API retry on a suitable model.
         params = params.add_beta("server-side-fallback-2026-07-01").fallbacks(BetaFallbacksParam::Default);
     }
-    let msg = client(core)?.beta().messages().create(params).await.map_err(|e| anyhow!("Claude: {e}"))?;
+    let msg = client(core)?.beta().messages().create(params).await.map_err(say)?;
     if msg.stop_reason.as_ref().is_some_and(|r| format!("{r:?}").contains("Refusal")) {
         bail!("Claude declined this request");
     }

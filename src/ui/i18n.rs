@@ -1417,6 +1417,7 @@ fn hebrew(en: &str) -> Option<&'static str> {
         "this file has no key" => "לקובץ הזה אין מפתח",
         "this update can only be changed on your phone" => "את העדכון הזה אפשר לשנות רק בטלפון",
         "type a username, like @name" => "צריך להקליד שם משתמש, למשל ‎@name",
+        "Claude isn't set up yet. Add your key on the AI page, under Claude" => "\u{200f}Claude עוד לא מוגדר. אפשר להוסיף מפתח בעמוד AI, תחת Claude",
         "Claude declined this request" => "\u{200f}Claude סירב לבקשה הזו",
         "Claude returned an empty answer" => "\u{200f}Claude החזיר תשובה ריקה",
         "Windows can't play this file" => "\u{200f}Windows לא יכול לנגן את הקובץ הזה",

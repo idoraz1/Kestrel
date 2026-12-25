@@ -8,7 +8,7 @@
 //! * Browsers hold that token in a cookie scripts can't read and other sites can't use. Requests
 //!   that change something also need a header another site can't send.
 //! * Wrong passwords are answered slowly and only so many a minute.
-//! * Locked chats don't exist here.
+//! * Locked chats stay shut until the password is typed once more, and shut again by themselves.
 //!
 //! The desktop app signs in the same way and then shares flows with this server (`sync.rs`).
 
@@ -44,6 +44,8 @@ pub const MIN_PASSWORD: usize = 10;
 const MAX_UPLOAD: usize = 64 * 1024 * 1024;
 /// A sign-in nobody used for this long is over.
 const KEEP_DAYS: i64 = 60;
+/// Locked chats shut this long after the password was typed for them.
+const UNLOCKED_FOR: Duration = Duration::from_secs(600);
 
 /// Who may come in (web.json).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -239,8 +241,53 @@ async fn guard(State(core): S, mut req: Request, next: Next) -> Response {
             return (StatusCode::FORBIDDEN, Json(json!({"error": "this didn't come from Kestrel's own page"}))).into_response();
         }
     }
+    let open = unlocked(&s.hash);
     req.extensions_mut().insert(s);
-    next.run(req).await
+    UNLOCKED.scope(open, next.run(req)).await
+}
+
+tokio::task_local! {
+    /// Whoever asks typed the password again a moment ago: locked chats open for them.
+    static UNLOCKED: bool;
+}
+
+/// Sign-ins that may see locked chats, and since when. Never on the disk.
+static SHOWN: std::sync::Mutex<Vec<(String, Instant)>> = std::sync::Mutex::new(Vec::new());
+
+fn unlocked(session: &str) -> bool {
+    let mut all = SHOWN.lock().unwrap_or_else(|p| p.into_inner());
+    all.retain(|(_, t)| t.elapsed() < UNLOCKED_FOR);
+    all.iter().any(|(s, _)| s == session)
+}
+
+fn set_unlocked(session: &str, on: bool) {
+    let mut all = SHOWN.lock().unwrap_or_else(|p| p.into_inner());
+    all.retain(|(s, _)| s != session);
+    if on {
+        all.push((session.to_string(), Instant::now()));
+    }
+}
+
+#[derive(Deserialize)]
+struct UnlockB {
+    /// Empty: shut them again.
+    #[serde(default)]
+    password: String,
+}
+
+async fn unlock(State(core): S, axum::Extension(me): axum::Extension<Session>, Json(b): Json<UnlockB>) -> Out {
+    if !b.password.is_empty() {
+        match password_ok(&core, b.password).await {
+            Some(true) => {}
+            Some(false) => return Err(anyhow!("wrong password").into()),
+            None => return Err(anyhow!("too many tries. Wait a minute").into()),
+        }
+        set_unlocked(&me.hash, true);
+        core.audit(&Actor::Human, "opened locked chats", &me.name);
+    } else {
+        set_unlocked(&me.hash, false);
+    }
+    Ok(Json(json!({"ok": true})))
 }
 
 fn no(why: &str) -> Response {
@@ -270,6 +317,8 @@ pub fn routes(core: Arc<Core>) -> Router<Arc<Core>> {
         .route("/avatar/{jid}", get(avatar))
         .route("/upload", post(upload).layer(DefaultBodyLimit::disable()))
         .route("/tool/{name}", post(tool))
+        .route("/do/{name}", post(more))
+        .route("/unlock", post(unlock))
         .route("/automations", get(automations))
         .route("/quick", get(quick))
         .route("/rule/{id}", post(rule))
@@ -293,12 +342,9 @@ pub fn routes(core: Arc<Core>) -> Router<Arc<Core>> {
         .route("/events", get(events))
         .layer(middleware::from_fn_with_state(core, guard));
     Router::new()
-        .route("/", get(|| page("index.html")))
-        .route("/app.js", get(|| page("app.js")))
-        .route("/app.css", get(|| page("app.css")))
-        .route("/icon.svg", get(|| page("icon.svg")))
+        .route("/", get(|h: HeaderMap| page(Path("index.html".into()), h)))
+        .route("/{file}", get(page))
         .route("/icon.png", get(|| async { ([(header::CONTENT_TYPE, "image/png"), (header::CACHE_CONTROL, "public, max-age=86400")], include_bytes!("../assets/kestrel.png").as_slice()) }))
-        .route("/manifest.webmanifest", get(|| page("manifest.webmanifest")))
         .route("/health", get(|| async { "ok" }))
         .route("/web/hello", get(hello))
         .route("/web/login", post(login))
@@ -325,15 +371,44 @@ async fn careful(req: Request, next: Next) -> Response {
     r
 }
 
-async fn page(name: &'static str) -> Response {
-    let (kind, text) = match name {
-        "app.js" => ("text/javascript; charset=utf-8", include_str!("../web/app.js")),
-        "app.css" => ("text/css; charset=utf-8", include_str!("../web/app.css")),
-        "icon.svg" => ("image/svg+xml", include_str!("../assets/kestrel.svg")),
-        "manifest.webmanifest" => ("application/manifest+json", include_str!("../web/manifest.webmanifest")),
-        _ => ("text/html; charset=utf-8", include_str!("../web/index.html")),
+macro_rules! files {
+    ($($name:literal: $kind:literal),* $(,)?) => {
+        /// The page: plain files, as they are in web/.
+        const FILES: &[(&str, &str, &str)] = &[$(($name, $kind, include_str!(concat!("../web/", $name)))),*];
     };
-    ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "no-cache")], text).into_response()
+}
+files! {
+    "index.html": "text/html; charset=utf-8",
+    "manifest.webmanifest": "application/manifest+json",
+    "app.css": "text/css; charset=utf-8",
+    "base.js": "text/javascript; charset=utf-8",
+    "he.js": "text/javascript; charset=utf-8",
+    "emoji.js": "text/javascript; charset=utf-8",
+    "app.js": "text/javascript; charset=utf-8",
+    "list.js": "text/javascript; charset=utf-8",
+    "chat.js": "text/javascript; charset=utf-8",
+    "compose.js": "text/javascript; charset=utf-8",
+    "media.js": "text/javascript; charset=utf-8",
+    "info.js": "text/javascript; charset=utf-8",
+    "pages.js": "text/javascript; charset=utf-8",
+    "ai.js": "text/javascript; charset=utf-8",
+    "flow.js": "text/javascript; charset=utf-8",
+    "settings.js": "text/javascript; charset=utf-8",
+}
+
+/// Browsers ask each time whether a file changed; when it didn't, that's the whole answer.
+async fn page(Path(name): Path<String>, headers: HeaderMap) -> Response {
+    static TAGS: OnceLock<Vec<String>> = OnceLock::new();
+    let tags = TAGS.get_or_init(|| FILES.iter().map(|f| format!("\"{}\"", &sha(f.2)[..16])).collect());
+    if name == "icon.svg" {
+        return ([(header::CONTENT_TYPE, "image/svg+xml"), (header::CACHE_CONTROL, "public, max-age=86400")], include_str!("../assets/kestrel.svg")).into_response();
+    }
+    let Some(i) = FILES.iter().position(|f| f.0 == name) else { return StatusCode::NOT_FOUND.into_response() };
+    let head = [(header::CONTENT_TYPE, FILES[i].1), (header::CACHE_CONTROL, "no-cache"), (header::ETAG, tags[i].as_str())];
+    if headers.get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()).is_some_and(|t| t.split(',').any(|t| t.trim().trim_start_matches("W/") == tags[i])) {
+        return (StatusCode::NOT_MODIFIED, head).into_response();
+    }
+    (head, FILES[i].2).into_response()
 }
 
 // ------------------------------------------------------------------ coming in
@@ -501,7 +576,7 @@ fn connection(core: &Core) -> Value {
     }
 }
 
-async fn state(State(core): S) -> Out {
+async fn state(State(core): S, axum::Extension(me): axum::Extension<Session>) -> Out {
     let cfg = core.cfg();
     let (_, _, unread) = core.store.stats()?;
     Ok(Json(json!({
@@ -519,6 +594,8 @@ async fn state(State(core): S) -> Out {
         "pending": open_pending(&core).len(),
         "unread": unread,
         "time_zone": crate::clock::zone(),
+        "unlocked": unlocked(&me.hash),
+        "options": crate::webmore::options(&core),
     })))
 }
 
@@ -526,38 +603,91 @@ async fn state(State(core): S) -> Out {
 struct ChatsQ {
     #[serde(default)]
     q: String,
+    /// "" (the inbox), unread, favorites, groups, archived, waiting (for your answer), chats
+    /// (those in `only`), any (the archive too) or locked.
     #[serde(default)]
     show: String,
+    /// Only these, with commas: one of your lists.
+    #[serde(default)]
+    only: String,
     limit: Option<usize>,
 }
 
-fn show_chat(core: &Core, c: crate::store::Chat) -> Value {
+pub fn show_chat(core: &Core, c: crate::store::Chat) -> Value {
     let p = core.person(&c.jid);
     let group = c.jid.ends_with("@g.us");
     let title = if group || p.saved || p.name.is_empty() { c.name.clone() } else { format!("~{}", p.name) };
-    json!({
-        "jid": c.jid, "name": title, "group": group, "phone": p.phone, "ts": c.last_ts, "last": c.last_preview, "unread": c.unread,
-        "archived": c.archived, "pinned": c.pinned, "muted": c.is_muted(), "favorite": c.favorite, "blocked": c.blocked, "status": c.last_status,
-    })
+    let waits = crate::desk::needs_reply(&c, now());
+    let last = if crate::notice::is_line(&c.last_preview) { in_words(core, &c.last_preview) } else { c.last_preview.clone() };
+    let mut v = json!({
+        "jid": c.jid, "name": title, "group": group, "phone": p.phone, "ts": c.last_ts, "last": last, "unread": c.unread, "saved": p.saved,
+        "archived": c.archived, "pinned": c.pinned, "muted": c.is_muted(), "favorite": c.favorite, "blocked": c.blocked, "status": c.last_status, "waits": waits, "timer": c.ephemeral,
+    });
+    if c.locked {
+        v["locked"] = json!(true);
+    }
+    if let Some(m) = Some(&c.pinned_msg).filter(|p| !p.is_empty()).and_then(|p| core.store.find_message(&c.jid, p).ok().flatten()).filter(|m| !m.deleted) {
+        v["pin"] = json!({"id": m.id, "kind": m.kind, "text": if m.text.is_empty() { m.kind.clone() } else { m.text.chars().take(200).collect() }});
+    }
+    v
+}
+
+/// "Dana added ~Noa" in your language.
+fn in_words(core: &Core, text: &str) -> String {
+    line_of(core, text).iter().map(|p| p["text"].as_str().or(p["name"].as_str()).unwrap_or("").to_string()).collect()
+}
+
+/// The same with the people in it apart, so they can be clicked.
+fn line_of(core: &Core, text: &str) -> Vec<Value> {
+    let mine = core.wa.my_ids();
+    crate::notice::said(text, core.cfg().language == "he", &|j| mine.iter().any(|m| *m == j || *m == core.canon(j)))
+        .into_iter()
+        .map(|p| match p {
+            crate::notice::Part::Text(t) => json!({"text": t}),
+            crate::notice::Part::Person(j) => who(core, &core.canon(&j)),
+        })
+        .collect()
 }
 
 async fn chats(State(core): S, Query(q): Query<ChatsQ>) -> Out {
-    let v = core.store.list_chats_ext(&q.q, q.show == "unread", q.show == "groups", Some(q.show == "archived").filter(|_| q.q.is_empty()), q.limit.unwrap_or(200).min(3000))?;
-    let v = v.into_iter().filter(|c| !c.locked && (q.show != "favorites" || c.favorite)).collect();
-    let out: Vec<Value> = crate::notice::readable_chats(&core, v).into_iter().map(|c| show_chat(&core, c)).collect();
+    let limit = q.limit.unwrap_or(200).min(3000);
+    let mut v = match q.show.as_str() {
+        "favorites" => core.store.favorite_chats(limit)?,
+        "locked" if may_open(true) => core.store.list_chats_ext(&q.q, false, false, None, 5000)?,
+        "locked" => return Err(anyhow!("this chat is locked").into()),
+        // the others are picked from all of them
+        "waiting" | "chats" => core.store.list_chats_ext(&q.q, false, false, None, 5000)?,
+        show => core.store.list_chats_ext(&q.q, show == "unread", show == "groups", Some(show == "archived").filter(|_| q.q.is_empty() && show != "any"), limit)?,
+    };
+    let only: Vec<&str> = q.only.split(',').filter(|j| !j.is_empty()).collect();
+    v.retain(|c| c.locked == (q.show == "locked") && (only.is_empty() || only.contains(&c.jid.as_str())) && (q.show != "waiting" || crate::desk::needs_reply(c, now())));
+    v.truncate(limit);
+    let marks = crate::webmore::Marks::read(&core);
+    let out: Vec<Value> = v
+        .into_iter()
+        .map(|c| {
+            let mut v = show_chat(&core, c);
+            marks.put(&mut v);
+            v
+        })
+        .collect();
     Ok(Json(json!(out)))
 }
 
-/// Chats behind the lock stay on your phone and PC.
-fn open_chat(core: &Core, chat: &str) -> Result<String> {
+fn may_open(locked: bool) -> bool {
+    !locked || UNLOCKED.try_with(|u| *u).unwrap_or(false)
+}
+
+/// The chat's id, unless it's locked and the password wasn't typed again for it.
+pub fn open_chat(core: &Core, chat: &str) -> Result<String> {
     let jid = core.canon(chat);
-    if core.store.get_chat(&jid)?.is_some_and(|c| c.locked) {
+    if !may_open(core.store.get_chat(&jid)?.is_some_and(|c| c.locked)) {
         bail!("this chat is locked");
     }
     Ok(jid)
 }
 
-fn who(core: &Core, jid: &str) -> Value {
+pub fn who(core: &Core, jid: &str) -> Value {
     let p = core.person(&core.canon(jid));
     json!({"jid": jid, "name": if p.saved || p.name.is_empty() { p.short() } else { format!("~{}", p.name) }, "phone": p.phone, "saved": p.saved})
 }
@@ -573,9 +703,13 @@ pub fn show(core: &Core, m: &Message) -> Value {
     if !m.reactions.is_empty() {
         let mine = core.wa.my_ids();
         let by = core.store.reactions_for(&m.chat_jid, &m.id).unwrap_or_default();
-        v["reactions"] = json!(by.into_iter().map(|(who, emoji)| json!({"emoji": emoji, "mine": who == "me" || mine.contains(&who)})).collect::<Vec<_>>());
+        v["reactions"] = json!(by.into_iter().map(|(w, emoji)| { let me = w == "me" || mine.contains(&w); json!({"emoji": emoji, "mine": me, "who": if me { Value::Null } else { who(core, &w) }}) }).collect::<Vec<_>>());
     }
-    if !m.from_me && m.kind != "system" {
+    if m.kind == "system" {
+        let line = line_of(core, &m.text);
+        v["text"] = json!(line.iter().map(|p| p["text"].as_str().or(p["name"].as_str()).unwrap_or("")).collect::<String>());
+        v["line"] = json!(line);
+    } else if !m.from_me {
         v["who"] = who(core, &m.sender);
     }
     if !m.quoted_id.is_empty() {
@@ -597,6 +731,11 @@ pub fn show(core: &Core, m: &Message) -> Value {
         }
     }
     let Some(b) = base.filter(|_| !m.deleted) else { return v };
+    // opened once on the phone: linked devices don't get what's in it
+    if b.view_once_message.as_option().is_some() || b.view_once_message_v2.as_option().is_some() {
+        v["once"] = json!(true);
+        return v;
+    }
     let names = tagged(core, &m.text);
     if !names.is_empty() {
         v["tags"] = Value::Object(names);
@@ -614,9 +753,25 @@ pub fn show(core: &Core, m: &Message) -> Value {
     } else if let Some(x) = b.document_message.as_option() {
         v["media"] = json!({"name": x.file_name.as_ref().or(x.title.as_ref()), "size": x.file_length, "pages": x.page_count, "mime": x.mimetype});
     } else if let Some(x) = b.sticker_message.as_option() {
-        v["media"] = json!({"w": x.width, "h": x.height});
+        v["media"] = json!({"w": x.width, "h": x.height, "sound": x.audio.is_some()});
     } else if let Some(x) = b.location_message.as_option() {
-        v["place"] = json!({"lat": x.degrees_latitude, "lon": x.degrees_longitude, "name": x.name, "address": x.address});
+        v["place"] = json!({"lat": x.degrees_latitude, "lon": x.degrees_longitude, "name": x.name, "address": x.address, "thumb": thumb(&x.jpeg_thumbnail)});
+    } else if let Some(x) = b.live_location_message.as_option() {
+        v["place"] = json!({"lat": x.degrees_latitude, "lon": x.degrees_longitude, "live": true, "thumb": thumb(&x.jpeg_thumbnail)});
+    } else if let Some(x) = b.contact_message.as_option() {
+        let n: String = x.vcard.as_deref().unwrap_or("").split("waid=").nth(1).unwrap_or("").chars().take_while(char::is_ascii_digit).collect();
+        v["contact"] = json!({"name": x.display_name, "jid": if n.is_empty() { Value::Null } else { json!(format!("{n}@s.whatsapp.net")) }});
+    } else if let Some(e) = b.event_message.as_option() {
+        let l = e.location.as_option();
+        let place = [l.and_then(|l| l.name.as_deref()), l.and_then(|l| l.address.as_deref())].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+        let at = l.and_then(|l| Some((l.degrees_latitude?, l.degrees_longitude?))).filter(|(a, b)| *a != 0.0 || *b != 0.0);
+        v["event"] = json!({
+            "name": e.name, "description": e.description, "start": e.start_time, "end": e.end_time, "canceled": e.is_canceled, "place": place,
+            "at": at.map(|(a, b)| json!([a, b])), "link": e.join_link.as_ref().filter(|l| l.starts_with("https://")),
+        });
+    } else if let Some(e) = b.extended_text_message.as_option().filter(|e| [&e.title, &e.description].iter().any(|t| t.as_ref().is_some_and(|t| !t.trim().is_empty()))) {
+        // the card the sender's phone made: Kestrel never opens the link by itself
+        v["card"] = json!({"title": e.title, "description": e.description.as_ref().map(|d| d.chars().take(300).collect::<String>()), "url": e.matched_text, "thumb": thumb(&e.jpeg_thumbnail)});
     } else if m.kind == "poll" {
         let votes = core.store.votes(&m.chat_jid, &m.id).unwrap_or_default();
         let me = core.wa.my_ids();
@@ -624,7 +779,8 @@ pub fn show(core: &Core, m: &Message) -> Value {
             .into_iter()
             .map(|o| {
                 let by: Vec<&String> = votes.iter().filter(|(_, v)| v.contains(&o)).map(|(w, _)| w).collect();
-                json!({"text": o, "votes": by.len(), "mine": by.iter().any(|w| *w == "me" || me.contains(*w))})
+                let names: Vec<Value> = by.iter().map(|w| if *w == "me" || me.contains(*w) { Value::Null } else { who(core, w) }).collect();
+                json!({"text": o, "votes": by.len(), "mine": names.iter().any(Value::is_null), "by": names})
             })
             .collect();
         let q = [b.poll_creation_message.as_option(), b.poll_creation_message_v2.as_option(), b.poll_creation_message_v3.as_option()].into_iter().flatten().next();
@@ -653,7 +809,7 @@ fn tagged(core: &Core, text: &str) -> serde_json::Map<String, Value> {
     out
 }
 
-fn base64(b: &[u8]) -> String {
+pub fn base64(b: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
     for c in b.chunks(3) {
@@ -674,12 +830,17 @@ struct MessagesQ {
 
 async fn messages(State(core): S, Query(q): Query<MessagesQ>) -> Out {
     let jid = open_chat(&core, &q.chat)?;
-    let v = core.store.messages(&jid, q.limit.unwrap_or(60).min(300), q.before)?;
-    let v = crate::notice::readable(&core, v);
+    let mut v = core.store.messages(&jid, q.limit.unwrap_or(60).min(3000), q.before)?;
+    if !core.cfg().security_notices {
+        v.retain(|m| !m.id.starts_with("idchg-"));
+    }
     let running = core.runs.get().runs.get(&jid).and_then(|r| core.flows.get().get(r.flow).map(|f| f.name.clone()));
     let c = core.store.get_chat(&jid)?.unwrap_or_else(|| crate::store::Chat { jid: jid.clone(), name: core.display_name(&jid), ..Default::default() });
+    let mut chat = show_chat(&core, c);
+    crate::webmore::Marks::read(&core).put(&mut chat);
     Ok(Json(json!({
-        "chat": show_chat(&core, c), "messages": v.iter().map(|m| show(&core, m)).collect::<Vec<_>>(),
+        "labels": if jid.ends_with("@g.us") { core.store.member_labels(&jid) } else { Default::default() },
+        "chat": chat, "messages": v.iter().map(|m| show(&core, m)).collect::<Vec<_>>(),
         "flow": running, "opted_out": crate::flowrun::opted_out(&core, &jid),
         "stages": core.desk.get().stages,
     })))
@@ -693,8 +854,9 @@ struct FindQ {
 
 async fn find(State(core): S, Query(q): Query<FindQ>) -> Out {
     let locked = locked(&core)?;
-    let v = core.store.search(&q.q, q.chat.as_deref(), 60)?.into_iter().filter(|m| !locked.contains(&m.chat_jid)).collect();
-    let found = crate::notice::readable(&core, v);
+    let inside = q.chat.as_deref().map(|c| open_chat(&core, c)).transpose()?;
+    let v = core.store.search(&q.q, inside.as_deref(), if inside.is_some() { 200 } else { 60 })?.into_iter().filter(|m| inside.is_some() || !locked.contains(&m.chat_jid)).collect();
+    let found: Vec<Message> = v;
     let people = if q.chat.is_some() { Vec::new() } else { core.store.find_contacts(&q.q, 12)? };
     Ok(Json(json!({
         "messages": found.iter().map(|m| { let mut v = show(&core, m); v["chat_name"] = json!(core.display_name(&m.chat_jid)); v }).collect::<Vec<_>>(),
@@ -781,11 +943,20 @@ struct MediaQ {
     save: bool,
     #[serde(default)]
     sound: bool,
+    /// A PDF, in the browser's own viewer (which runs nothing of the file as part of this page).
+    #[serde(default)]
+    view: bool,
 }
 
 async fn media(State(core): S, Path((chat, id)): Path<(String, String)>, Query(q): Query<MediaQ>, headers: HeaderMap) -> Result<Response, Oops> {
     let jid = open_chat(&core, &chat)?;
     let path = if q.sound { core.sticker_sound(&jid, &id).await? } else { core.download(&jid, &id).await? };
+    if q.view && kind_of(&path).0 == "application/pdf" {
+        let mut r = give(path, &headers, None).await?;
+        r.headers_mut().remove(header::CONTENT_DISPOSITION);
+        r.headers_mut().insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; object-src 'self'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'"));
+        return Ok(r);
+    }
     let name = if q.save || !kind_of(&path).1 {
         let m = core.message(&jid, &id)?;
         let own = crate::wa::decode_raw(&m).and_then(|r| r.get_base_message().document_message.as_option().and_then(|d| d.file_name.clone().or_else(|| d.title.clone())));
@@ -797,7 +968,8 @@ async fn media(State(core): S, Path((chat, id)): Path<(String, String)>, Query(q
 }
 
 async fn avatar(State(core): S, Path(jid): Path<String>, headers: HeaderMap) -> Response {
-    match core.wa.avatar(&core, &core.canon(&jid)).await {
+    let jid = if jid == "me" { core.wa.me().unwrap_or_default() } else { core.canon(&jid) };
+    match core.wa.avatar(&core, &jid).await {
         Some(p) => give(p, &headers, None).await.unwrap_or_else(|e| e.into_response()),
         None => (StatusCode::NOT_FOUND, [(header::CACHE_CONTROL, "private, max-age=3600")]).into_response(),
     }
@@ -832,7 +1004,9 @@ struct UploadQ {
     caption: String,
     #[serde(default)]
     reply_to: String,
-    /// "" (what it is), "voice" (48 kHz mono 16-bit samples) or "sticker".
+    /// "" (what it is), "voice" (48 kHz mono 16-bit samples), "sticker", "status" (a photo or
+    /// video for your status), "photo" (the picture of a group, a channel or you: `chat` is "me")
+    /// or "keep" (a file for a flow or a quick reply; nothing is sent).
     #[serde(default)]
     r#as: String,
     #[serde(default)]
@@ -846,7 +1020,7 @@ struct UploadQ {
 }
 
 async fn upload(State(core): S, Query(q): Query<UploadQ>, headers: HeaderMap, body: Body) -> Out {
-    let jid = open_chat(&core, &q.chat)?;
+    let jid = if matches!(q.r#as.as_str(), "status" | "keep") || q.chat == "me" { String::new() } else { open_chat(&core, &q.chat)? };
     let dir = core.data_dir.join("outgoing");
     std::fs::create_dir_all(&dir)?;
     // a folder of its own, so the other person sees the file's real name
@@ -855,7 +1029,32 @@ async fn upload(State(core): S, Query(q): Query<UploadQ>, headers: HeaderMap, bo
     let name = if q.r#as == "voice" { "voice.pcm".to_string() } else { crate::sync::safe_name(&q.name) };
     let mut path = dir.join(name);
     let sent = async {
-        take_in(body, &path, MAX_UPLOAD as u64).await?;
+        let sha = take_in(body, &path, MAX_UPLOAD as u64).await?;
+        match q.r#as.as_str() {
+            "keep" => {
+                let to = crate::sync::copy_of(&sha).ok_or_else(|| anyhow!("no place to keep files"))?;
+                std::fs::create_dir_all(to.parent().unwrap_or(&dir))?;
+                if !to.exists() {
+                    std::fs::copy(&path, &to)?;
+                }
+                return Ok(format!("kestrel-file:{sha}/{}", crate::sync::safe_name(&q.name)));
+            }
+            "status" => {
+                core.wa.post_media_status(&core, &path, &q.caption).await?;
+                core.audit(&Actor::Human, "post status", "");
+                return Ok(String::new());
+            }
+            "photo" => {
+                match q.chat.as_str() {
+                    "me" => core.wa.set_photo(&core, &path).await?,
+                    j if j.ends_with("@g.us") => core.wa.set_group_photo(&core, &jid, Some(&path)).await?,
+                    j if j.ends_with("@newsletter") => core.wa.set_channel_photo(&core, &jid, Some(&path)).await?,
+                    _ => bail!("that photo isn't yours to change"),
+                }
+                return Ok(String::new());
+            }
+            _ => {}
+        }
         let mut opts = crate::wa::SendOpts { hd: q.hd, sticker: q.r#as == "sticker", ..Default::default() };
         if !q.reply_to.is_empty() {
             opts.quote = Some(Box::new(core.message(&jid, &q.reply_to)?));
@@ -890,9 +1089,12 @@ async fn upload(State(core): S, Query(q): Query<UploadQ>, headers: HeaderMap, bo
 
 /// What the page does with chats, by the names the agent tools have. Not all of them: some would
 /// list chats this page doesn't know.
-const TOOLS: [&str; 20] = [
+const TOOLS: [&str; 42] = [
     "send_message", "react", "forward", "edit_message", "delete_message", "star_message", "pin_message", "mark_read", "chat_action", "vote_poll",
     "tap_button", "set_typing", "schedule_message", "cancel_scheduled", "get_chat_card", "update_chat_card", "add_reminder", "finish_reminder", "set_flow", "get_older_messages",
+    "send_poll", "send_location", "send_contact", "send_event", "respond_event", "send_box", "check_number", "find_username", "save_contact", "create_group",
+    "update_group", "group_members", "group_requests", "group_settings", "group_invite_link", "set_disappearing", "update_channel", "follow_channel", "unfollow_channel", "react_channel",
+    "join_community_group", "set_profile",
 ];
 
 async fn tool(State(core): S, Path(name): Path<String>, Json(args): Json<Value>) -> Out {
@@ -906,6 +1108,11 @@ async fn tool(State(core): S, Path(name): Path<String>, Json(args): Json<Value>)
     Ok(Json(crate::tools::call(&core, &Actor::Human, &name, &args).await?))
 }
 
+/// What the agent tools don't cover (webmore.rs).
+async fn more(State(core): S, axum::Extension(me): axum::Extension<Session>, Path(name): Path<String>, Json(args): Json<Value>) -> Out {
+    Ok(Json(crate::webmore::ask(&core, &me.hash, &name, &args).await?))
+}
+
 async fn automations(State(core): S) -> Out {
     let locked = locked(&core)?;
     let (cfg, flows, runs, desk) = (core.cfg(), core.flows.get().clone(), core.runs.get().clone(), core.desk.get().clone());
@@ -917,15 +1124,17 @@ async fn automations(State(core): S) -> Out {
             "missing": f.problems().first().map(|p| p.1), "started": runs.count.get(&f.id).map_or(0, |c| c.0), "finished": runs.count.get(&f.id).map_or(0, |c| c.1),
             "running": runs.runs.iter().filter(|(c, r)| r.flow == f.id && !locked.contains(*c)).map(|(c, _)| names(c)).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
-        "rules": cfg.automations.iter().map(|r| json!({"id": r.id.to_string(), "name": r.name, "enabled": r.enabled, "when": r.when, "from": r.from_hour, "to": r.to_hour, "action": r.action, "text": r.text, "keywords": r.keywords, "scope": r.scope})).collect::<Vec<_>>(),
+        "rules": cfg.automations.iter().map(|r| json!({"id": r.id.to_string(), "name": r.name, "enabled": r.enabled, "when": r.when, "from_hour": r.from_hour, "to_hour": r.to_hour, "action": r.action, "text": r.text, "keywords": r.keywords, "scope": r.scope, "chats": r.chats.iter().filter(|c| !locked.contains(*c)).map(names).collect::<Vec<_>>(), "cooldown_min": r.cooldown_min})).collect::<Vec<_>>(),
         "scheduled": cfg.scheduled.iter().filter(|s| !locked.contains(&s.chat)).map(|s| json!({"id": s.id.to_string(), "chat": s.chat, "name": s.chat_name, "text": s.text, "at": s.at})).collect::<Vec<_>>(),
         "reminders": desk.reminders.iter().filter(|r| !locked.contains(&r.chat)).map(|r| json!({"id": r.id.to_string(), "chat": r.chat, "name": r.chat_name, "text": r.text, "at": r.at, "due": r.due || r.at <= now()})).collect::<Vec<_>>(),
-        "quick": desk.quick.iter().map(|q| json!({"shortcut": q.shortcut, "text": q.text})).collect::<Vec<_>>(),
+        "quick": desk.quick.iter().map(|q| json!({"id": q.id.to_string(), "shortcut": q.shortcut, "text": q.text, "file": q.file, "file_name": if q.file.is_empty() { String::new() } else { crate::sync::safe_name(&q.file) }})).collect::<Vec<_>>(),
+        "boxes": desk.boxes.iter().map(|b| { let mut v = json!(b); v["id"] = json!(b.id.to_string()); v }).collect::<Vec<_>>(),
+        "stages": desk.stages,
     })))
 }
 
-/// The chats that don't exist on this page.
-fn locked(core: &Core) -> Result<std::collections::HashSet<String>> {
+/// The chats no list on this page shows.
+pub fn locked(core: &Core) -> Result<std::collections::HashSet<String>> {
     Ok(core.store.locked_chats()?.into_iter().collect())
 }
 
@@ -938,7 +1147,11 @@ struct QuickQ {
 async fn quick(State(core): S, Query(q): Query<QuickQ>) -> Out {
     let jid = open_chat(&core, &q.chat)?;
     let list = core.desk.get().quick.clone();
-    Ok(Json(json!(list.iter().filter(|q| !q.text.is_empty()).map(|q| json!({"shortcut": q.shortcut, "text": crate::desk::fill(&q.text, &core, &jid)})).collect::<Vec<_>>())))
+    // the ones that fit what they last wrote are offered above the message box
+    let last = core.store.messages(&jid, 1, None)?.pop().filter(|m| !m.from_me && m.kind == "text").map(|m| m.text).unwrap_or_default();
+    let fits: Vec<u64> = if core.cfg().suggest_replies { crate::desk::suggest(&list, &last).into_iter().take(3).map(|q| q.id).collect() } else { Vec::new() };
+    let one = |q: &crate::desk::QuickReply| json!({"id": q.id.to_string(), "shortcut": q.shortcut, "text": crate::desk::fill(&q.text, &core, &jid), "file": if q.file.is_empty() { String::new() } else { crate::sync::safe_name(&q.file) }, "fits": fits.contains(&q.id)});
+    Ok(Json(json!(list.iter().map(one).collect::<Vec<_>>())))
 }
 
 fn blocks(steps: &[crate::flows::Step]) -> usize {
@@ -1206,20 +1419,23 @@ async fn pump(core: Arc<Core>, me: Session, mut socket: WebSocket) {
     loop {
         tokio::select! {
             ev = rx.recv() => {
-                let v = match ev {
-                    Ok(AppEvent::Message(m)) if open_chat(&core, &m.chat_jid).is_ok() => json!({"type": "message", "message": show(&core, &m), "chat_name": core.display_name(&m.chat_jid)}),
+                let open = unlocked(&me.hash);
+                let v = UNLOCKED.sync_scope(open, || Some(match ev {
+                    Ok(AppEvent::Message(m)) if open_chat(&core, &m.chat_jid).is_ok() => json!({"type": "message", "message": show(&core, &m), "chat_name": core.display_name(&m.chat_jid), "tell": crate::webmore::worth_telling(&core, &m)}),
                     Ok(AppEvent::Connection(_)) => json!({"type": "connection", "connection": connection(&core)}),
                     Ok(AppEvent::Typing { chat, who: w, typing }) if open_chat(&core, &chat).is_ok() => json!({"type": "typing", "chat": chat, "who": who(&core, &w)["name"], "typing": typing}),
-                    Ok(AppEvent::Message(_) | AppEvent::Typing { .. } | AppEvent::Audit | AppEvent::Update) => continue,
+                    Ok(AppEvent::Message(_) | AppEvent::Typing { .. } | AppEvent::Audit | AppEvent::Update) => return None,
                     Ok(ev) => {
                         let v = json!(ev);
-                        if [&v["chat"], &v["jid"]].iter().filter_map(|c| c.as_str()).any(|c| open_chat(&core, c).is_err()) { continue }
+                        if [&v["chat"], &v["jid"]].iter().filter_map(|c| c.as_str()).any(|c| open_chat(&core, c).is_err()) { return None }
                         v
                     }
                     // more than it could follow: the page reads everything again
                     Err(RecvError::Lagged(_)) => json!({"type": "chats_changed"}),
-                    Err(RecvError::Closed) => break,
-                };
+                    Err(RecvError::Closed) => Value::Null,
+                }));
+                let Some(v) = v else { continue };
+                if v.is_null() { break }
                 if socket.send(WsMessage::Text(v.to_string().into())).await.is_err() { break }
             }
             _ = beat.tick() => {
@@ -1233,6 +1449,7 @@ async fn pump(core: Arc<Core>, me: Session, mut socket: WebSocket) {
             }
         }
     }
+    crate::webmore::unfollow(&me.hash);
 }
 
 #[cfg(test)]
@@ -1265,6 +1482,26 @@ mod tests {
         assert!(h.starts_with("$argon2id$") && check_password("correct horse", &h));
         assert!(!check_password("correct horsf", &h) && !check_password("", &h) && !check_password("x", ""));
         assert!(hash_password("short").is_err());
+    }
+
+    /// Every file the page loads is served, and every text it shows has its Hebrew.
+    #[test]
+    fn the_page_is_whole() {
+        let file = |name: &str| FILES.iter().find(|f| f.0 == name).unwrap_or_else(|| panic!("{name} isn't served")).2;
+        let scripts: Vec<&str> = file("index.html").split("<script src=\"/").skip(1).map(|s| s.split('"').next().unwrap()).collect();
+        assert!(scripts.last() == Some(&"app.js") && scripts.len() == FILES.iter().filter(|f| f.0.ends_with(".js")).count());
+        let hebrew = file("he.js");
+        for name in scripts.into_iter().filter(|n| !matches!(*n, "he.js" | "emoji.js")) {
+            for call in ["T(\"", "N(\""] {
+                let code = file(name);
+                for (at, _) in code.match_indices(call) {
+                    if code[..at].ends_with(|c: char| c.is_alphanumeric() || c == '_') { continue }
+                    let text = code[at + 3..].split('"').next().unwrap();
+                    if text.ends_with('\\') { continue } // it goes on after a quote mark
+                    assert!(!text.contains(char::is_alphabetic) || hebrew.contains(&format!("\"{text}\":")), "{name}: no Hebrew for {text:?} (run tools/web_texts.py)");
+                }
+            }
+        }
     }
 
     fn ask(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> (u16, String, String) {
@@ -1337,6 +1574,45 @@ mod tests {
         assert_eq!(ask(port, "POST", "/web/api/tool/get_board", &[("Cookie", c), ("X-Kestrel", "1")], "{}").0, 400);
         assert_eq!(ask(port, "POST", "/web/api/tool/get_chat_card", &[("Cookie", c), ("X-Kestrel", "1")], &format!(r#"{{"chat":"{hidden}"}}"#)).0, 400);
         assert!(get("/web/api/messages?chat=15550002222@s.whatsapp.net", &[("Cookie", c)]).2.contains("lunch <b>today"));
+
+        // nor through anything else the page can ask for
+        let more = |name: &str, body: &str| ask(port, "POST", &format!("/web/api/do/{name}"), &[("Cookie", c), ("X-Kestrel", "1")], body);
+        assert_eq!(ask(port, "POST", "/web/api/do/marks", &[("Cookie", c)], "{}").0, 403, "without our header");
+        assert_eq!(more("no_such_thing", "{}").0, 400);
+        for name in ["info", "common", "files", "follow", "receipts", "played", "pin_for", "report_admins", "group_label", "group_reported", "highlight", "report", "fact_delete", "ai"] {
+            let (code, _, body) = more(name, &format!(r#"{{"chat":"{hidden}","id":"M2","what":"summary","key":"x","label":"x","days":1,"on":true}}"#));
+            assert!(code == 400 && body.contains("locked"), "{name}: {code} {body}");
+        }
+        let (code, _, body) = more("send", &format!(r#"{{"to":"{hidden}","text":"x"}}"#));
+        assert!(code == 400 && body.contains("locked"), "send: {code} {body}");
+        // both chats have a star, a card and a call: the open one's show, the locked one's don't
+        for (i, (chat, id)) in [("15550002222@s.whatsapp.net", "M1"), (hidden, "M2")].into_iter().enumerate() {
+            core.store.set_starred(chat, id, true).unwrap();
+            core.store.add_call(&crate::store::Call { id: format!("C{i}"), jid: chat.into(), name: String::new(), ts: 1_760_000_000, missed: false, video: false, from_me: false, secs: 0 }).unwrap();
+            core.desk.change(|d| d.cards.insert(chat.into(), crate::desk::Card { note: "about secret".into(), stage: "New".into(), ..Default::default() }));
+        }
+        for name in ["board", "calls", "starred"] {
+            let (code, _, body) = more(name, "{}");
+            assert!(code == 200 && body.contains("15550002222") && !body.contains("15550001111") && !body.contains("lunch secret"), "{name}: {code} {body}");
+        }
+        core.desk.change(|d| d.cards.clear());
+
+        // your password opens them for this sign-in, and they shut again
+        let unlock = |password: &str| ask(port, "POST", "/web/api/unlock", &[("Cookie", c), ("X-Kestrel", "1")], &json!({"password": password}).to_string()).0;
+        let sees = || get(&format!("/web/api/messages?chat={hidden}"), &[("Cookie", c)]).0;
+        assert_eq!((unlock("correct horsf"), sees()), (400, 400));
+        assert_eq!((unlock("correct horse"), sees()), (200, 200));
+        let other = ask(port, "POST", "/web/login", &[("Origin", "http://k.test")], r#"{"password":"correct horse"}"#).1;
+        let other = other.lines().find_map(|l| l.strip_prefix("set-cookie: ")).unwrap().split(';').next().unwrap().to_string();
+        assert_eq!(get(&format!("/web/api/messages?chat={hidden}"), &[("Cookie", &other)]).0, 400, "only where you typed it");
+        assert_eq!((unlock(""), sees()), (200, 400));
+
+        // a file that didn't change isn't sent again
+        let (code, head, _) = get("/base.js", &[]);
+        let tag = head.lines().find_map(|l| l.strip_prefix("etag: ")).unwrap().to_string();
+        assert_eq!(code, 200);
+        let (code, _, body) = get("/base.js", &[("If-None-Match", &tag)]);
+        assert!(code == 304 && body.is_empty());
 
         // the desktop app
         let (_, _, body) = ask(port, "POST", "/web/login", &[], r#"{"password":"correct horse","app":true,"name":"My PC"}"#);

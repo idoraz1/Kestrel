@@ -1,0 +1,202 @@
+# Texts only the browser page has. English|Hebrew
+Sign in|כניסה
+Welcome to Kestrel|ברוך הבא ל-Kestrel
+Choose a password for this page. The setup code is in the server's log.|צריך לבחור סיסמה לעמוד הזה. קוד ההגדרה מופיע ביומן של השרת.
+Setup code|קוד הגדרה
+New password (at least 10 characters)|סיסמה חדשה (לפחות 10 תווים)
+Start|התחלה
+The web page is off|עמוד האינטרנט כבוי
+To turn it on, open AI, Always on in the Kestrel app.|כדי להפעיל אותו, יש לפתוח AI, עובד תמיד באפליקציית Kestrel.
+Connecting to WhatsApp…|מתחבר ל-WhatsApp…
+On your phone, open WhatsApp, then Linked devices, Link a device, and scan this.|בטלפון: WhatsApp, מכשירים מקושרים, קישור מכשיר, ואז לסרוק את הקוד.
+On this phone? Get a code instead.|גולשים מהטלפון עצמו? אפשר לקבל קוד במקום.
+In WhatsApp: Linked devices, Link a device, Link with phone number instead. Then type this.|ב-WhatsApp: מכשירים מקושרים, קישור מכשיר, קישור באמצעות מספר טלפון. ואז להקליד את הקוד.
+Flows & automations|תהליכים ואוטומציות
+Search or start a new chat|חיפוש או התחלת צ'אט חדש
+No chats here|אין כאן צ'אטים
+Messages|הודעות
+Your chats, from any browser.|הצ'אטים שלך, מכל דפדפן.
+Photo|תמונה
+Sticker|סטיקר
+Delete this message?|למחוק את ההודעה?
+Record|הקלטה
+Caption|כיתוב
+Drop files to send|שחררו קבצים לשליחה
+Sending…|שולח…
+That file is too big (up to 64 MB)|הקובץ גדול מדי (עד 64 MB)
+More|עוד
+Archive|ארכיון
+Unarchive|הוצאה מהארכיון
+Private notes about this chat. Only you see them.|הערות פרטיות על הצ'אט. רק את/ה רואה אותן.
+Column on the board|עמודה בלוח
+Schedule a message|תזמון הודעה
+What about?|על מה?
+Choose a time in the future|צריך לבחור זמן בעתיד
+No flow is ready|אין תהליך מוכן
+Flow started|התהליך התחיל
+A flow is running here:|תהליך רץ כאן:
+They asked automatic messages to stop.|ביקשו כאן להפסיק הודעות אוטומטיות.
+Older messages from your phone|הודעות ישנות יותר מהטלפון
+Asked your phone. They arrive in a moment if it's online.|הבקשה נשלחה לטלפון. ההודעות יגיעו בעוד רגע אם הוא מחובר.
+None yet. Flows are built in the Kestrel app, or by an AI agent you connect.|עדיין אין. תהליכים בונים באפליקציית Kestrel, או בעזרת סוכן AI שמחברים.
+None yet.|עדיין אין.
+No reminders|אין תזכורות
+finished|הסתיימו
+Running in|רץ אצל
+When someone writes|כשמישהו כותב
+On certain words|על מילים מסוימות
+On a first message|בהודעה ראשונה
+On a missed call|בשיחה שלא נענתה
+Started by hand|מופעל ידנית
+These run on your PC right now, so they stop when it's off. To run them here, open AI, Always on in the Kestrel app.|כרגע הם רצים במחשב שלך, ולכן נעצרים כשהוא כבוי. כדי להריץ אותם כאן, יש לפתוח AI, עובד תמיד באפליקציית Kestrel.
+Run them here|להריץ כאן
+This keeps running while your PC is off.|זה ממשיך לרוץ גם כשהמחשב כבוי.
+Waiting for your approval|ממתין לאישור שלך
+What agents may do|מה מותר לסוכנים
+They read, send and react on their own, within the send limit.|הם קוראים, שולחים ומגיבים לבד, עד מגבלת השליחה.
+Every message they write waits for you.|כל הודעה שהם כותבים מחכה לך.
+They can read and search, nothing else.|הם יכולים לקרוא ולחפש, ולא יותר.
+Messages a minute, at most|הודעות בדקה, לכל היותר
+Connect an agent|חיבור סוכן
+Anyone with this token can use your WhatsApp. Give it only to agents you trust.|כל מי שמחזיק באסימון הזה יכול להשתמש ב-WhatsApp שלך. לתת אותו רק לסוכנים שסומכים עליהם.
+Show token|הצגת האסימון
+Every agent you connected stops working until it gets the new one.|כל סוכן שחובר יפסיק לעבוד עד שיקבל את החדש.
+Webhooks|Webhooks
+These addresses get every new message.|הכתובות האלה מקבלות כל הודעה חדשה.
+Notifications in this browser|התראות בדפדפן הזה
+They come while this page is open.|הן מגיעות כל עוד העמוד פתוח.
+Your browser blocks them. Allow notifications for this site first.|הדפדפן חוסם אותן. צריך קודם לאפשר התראות לאתר הזה.
+Claude key, for AI replies|מפתח Claude, לתשובות AI
+Saved. It's never shown again.|נשמר. הוא לא יוצג שוב.
+Paste a key|הדבקת מפתח
+Where you're signed in|איפה את/ה מחובר/ת
+this one|המכשיר הזה
+Sign out|יציאה
+Current password|הסיסמה הנוכחית
+New password|סיסמה חדשה
+Changed. Every other device was signed out.|הוחלפה. כל שאר המכשירים נותקו.
+Unlink WhatsApp|ניתוק WhatsApp
+Kestrel stops getting messages here until you link it again.|Kestrel יפסיק לקבל כאן הודעות עד שיקושר שוב.
+Time zone|אזור זמן
+Not set. Connect the Kestrel app, or set TZ on the server.|לא הוגדר. אפשר לחבר את אפליקציית Kestrel, או להגדיר TZ בשרת.
+No connection. Trying again…|אין חיבור. מנסה שוב…
+Couldn't load it|הטעינה נכשלה
+Yes|כן
+Votes|קולות
+Your microphone isn't available|המיקרופון לא זמין
+Nothing found|לא נמצאו תוצאות
+Save to device|שמירה במכשיר
+AI & automation|AI ואוטומציה
+Start it in a chat…|להפעיל בצ'אט…
+It stops in the chats where it's running.|הוא ייעצר בצ'אטים שבהם הוא פועל.
+Not saved yet|עוד לא נשמר
+Continue|המשך
+Start from a ready-made one|להתחיל מתהליך מוכן
+Offer quick replies that fit a message|להציע תשובות מהירות שמתאימות להודעה
+Shortcut, e.g. hours|קיצור, למשל שעות
+What it writes|מה לכתוב
+Start from…|להתחיל מ…
+Remind me…|להזכיר לי…
+Now|עכשיו
+In an hour|בעוד שעה
+New rule|כלל חדש
+Choose chats…|בחירת צ'אטים…
+Words|מילים
+When I'm away|כשאני לא ליד המחשב
+Away means nobody touched your PC for 10 minutes, or it's off.|"לא ליד המחשב" אומר שאף אחד לא נגע במחשב 10 דקות, או שהוא כבוי.
+A fixed text|טקסט קבוע
+Claude (AI)|‏Claude (AI)
+Hold the send button in a chat to schedule a message.|כדי לתזמן הודעה, לוחצים לחיצה ארוכה על כפתור השליחה בצ'אט.
+Cancel this message?|לבטל את ההודעה הזו?
+Don't send it|לא לשלוח
+API key|מפתח API
+Kestrel uses Claude for summaries, reply suggestions, translation, rewriting and AI auto-replies. What you ask about is sent to Claude (Anthropic), nothing else.|‏Kestrel משתמש ב־Claude לסיכומים, הצעות לתשובה, תרגום, שכתוב ומענה אוטומטי. רק מה שמבקשים עליו נשלח ל־Claude (Anthropic), ושום דבר אחר.
+Make a key at|יוצרים מפתח ב־
+It stays on this server and is never shown again.|הוא נשאר בשרת הזה ולא יוצג שוב.
+Model|מודל
+Where you'll find it|איפה זה נמצא
+In a chat: the ✨ button at the top sums it up, catches you up, and suggests replies.|בצ'אט: כפתור ✨ למעלה מסכם, מעדכן במה שפספסת ומציע תשובות.
+While you write: the ✨ button next to the box fixes, shortens or translates your text.|בזמן הכתיבה: כפתור ✨ ליד התיבה מתקן, מקצר או מתרגם את הטקסט.
+On a message: Translate, in its menu.|על הודעה: תרגום, בתפריט שלה.
+In a flow: the Claude answers block.|בתהליך: הבלוק "Claude עונה".
+Not running here|לא פועל כאן
+Flows, auto-replies and scheduled messages keep running while your PC is off.|תהליכים, תשובות אוטומטיות והודעות מתוזמנות ממשיכים לפעול גם כשהמחשב כבוי.
+If you turn it off here, turn it on in the Kestrel app, or nothing answers.|אם מכבים כאן, צריך להפעיל באפליקציית Kestrel, אחרת שום דבר לא יענה.
+You set it up in the Kestrel app, under AI → Always on.|מגדירים את זה באפליקציית Kestrel, תחת AI ← עובד תמיד.
+How it works|איך זה עובד
+Incoming call|שיחה נכנסת
+Answer it on your phone|עונים בטלפון
+Close the locked chats|סגירת הצ'אטים הנעולים
+New messages|הודעות חדשות
+View votes|הצגת ההצבעות
+Play|ניגון
+Speed|מהירות
+This number isn't in your contacts.|המספר הזה לא באנשי הקשר שלך.
+Go to a day|מעבר ליום
+This device didn't share its location|המכשיר הזה לא שיתף את המיקום
+Where I am now|איפה שאני עכשיו
+Redo|ביצוע מחדש
+Block deleted|הבלוק נמחק
+the flow needs a name|צריך לתת לתהליך שם
+Saved. It isn't finished yet, so it can't be turned on.|נשמר. הוא עוד לא גמור, אז אי אפשר להפעיל אותו.
+Turn it on|להפעיל
+Ready|מוכן
+Move up|העברה למעלה
+Move down|העברה למטה
+How long|כמה זמן
+Choose an emoji…|בחירת אימוג'י…
+There's no other block yet.|אין עדיין בלוק אחר.
+Write as them…|לכתוב בתור הצד השני…
+Start again|להתחיל מחדש
+Nothing is sent. You play the other side.|שום דבר לא נשלח. כאן כותבים בתור הצד השני.
+name|שם
+Discard the flow you didn't save?|למחוק את התהליך שלא נשמר?
+Start from scratch|להתחיל מאפס
+Unlock chat|ביטול נעילת הצ'אט
+Encryption|הצפנה
+Anyone with WhatsApp can use this link to join the group. Only share it with people you trust.|כל מי שיש לו WhatsApp יכול להצטרף לקבוצה עם הקישור הזה. כדאי לשתף אותו רק עם אנשים שסומכים עליהם.
+Only you and the agents you connect see this.|גלוי רק כאן ולסוכנים שחיברת.
+pinned|נעוץ
+muted|מושתק
+Chats that wait for your answer|צ'אטים שמחכים לתשובה שלך
+Its chats stay where they are.|הצ'אטים שבה נשארים במקומם.
+It moves to Locked chats, here and on your phone. This page asks for your password before it shows them.|הוא עובר לצ'אטים נעולים, כאן וגם בטלפון. העמוד הזה מבקש את הסיסמה לפני שהוא מציג אותם.
+Type this page's password to see your locked chats. They close again after 10 minutes.|כדי לראות את הצ'אטים הנעולים, כותבים את הסיסמה של העמוד הזה. הם נסגרים שוב אחרי 10 דקות.
+Message yourself|הודעה לעצמך
+Edit and send|עריכה ושליחה
+Discard what you drew?|למחוק את מה שציירת?
+Width|עובי
+The camera isn't available|המצלמה לא זמינה
+Other camera|המצלמה השנייה
+Calls you make and get show up here. Answer and call from your phone or the Kestrel app.|השיחות שלך מופיעות כאן. עונים ומתקשרים מהטלפון או מאפליקציית Kestrel.
+Call on this phone|התקשרות מהטלפון הזה
+Viewed|נצפו
+Muted|מושתקים
+Change photo|החלפת תמונה
+Click a message to open it in its chat|לחיצה על הודעה פותחת אותה בצ'אט שלה
+Sign-ins, password, security notifications|כניסות, סיסמה, התראות אבטחה
+Show security notifications|הצגת התראות אבטחה
+Who sees what, blocked contacts, disappearing messages|מי רואה מה, אנשי קשר חסומים, הודעות נעלמות
+Messages, groups, sounds|הודעות, קבוצות, צלילים
+Report a bug, support Kestrel|דיווח על תקלה, תמיכה ב־Kestrel
+Sign out of this browser|יציאה מהדפדפן הזה
+Photo updated|התמונה עודכנה
+Remove your profile photo?|להסיר את תמונת הפרופיל?
+People who don't have your number saved see this name.|אנשים שהמספר שלך לא שמור אצלם רואים את השם הזה.
+Phone|טלפון
+Who can see my info|מי יכול לראות את הפרטים שלי
+Nobody is blocked.|אף אחד לא חסום.
+System|לפי המכשיר
+This is a setting of your WhatsApp account. It can't be read, only changed.|זו הגדרה של חשבון ה־WhatsApp שלך. אפשר לשנות אותה, אבל לא לראות מה היא עכשיו.
+Hear it|להשמיע
+On the PC|במחשב
+Standard|רגילה
+Kept here|מה שנשמר כאן
+files|קבצים
+Flows, replies and the board|תהליכים, תשובות והלוח
+Claude Code|‏Claude Code
+Another app with MCP|אפליקציה אחרת עם MCP
+Your own code, n8n, Zapier or Make|קוד משלך, n8n, Zapier או Make
+Token|טוקן
+1 block|בלוק אחד
+Not in your contacts|לא באנשי הקשר

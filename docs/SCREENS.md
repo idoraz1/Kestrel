@@ -209,14 +209,22 @@ Status:
 - [x] A lost or damaged flows file on the PC or the server never deletes the other side's flows
 
 ## 11. Kestrel in a browser (`web/`, on your server or this PC)
+Checked on screen with made-up data and no WhatsApp connection, so `[c]` here mostly means "sending it needs a live account".
 - [x] Sign in · first set-up with the code from the log · [c] linking WhatsApp with a QR or a code for the phone
-- [x] Chats: search (chats, people, messages), All · Unread · Favorites · Groups · Archived, right-click for pin, mute, archive, favorite and read/unread
-- [x] Conversation: older messages, day lines, ticks, quotes (click to go there, also from a private reply to its group), reactions, edited, forwarded, deleted, links and *formatting* · [c] photos and videos in a viewer, voice messages, files, stickers, polls and message boxes you can answer, locations
-- [x] Write: reply (double-click too), `/` for quick replies, forward to several chats, a message's menu (hold it on a phone) · [c] sending itself needs your account: edit, files by button, drop or paste with a caption, voice messages, star, delete, react
-- [x] In a chat's menu: start a flow, schedule a message, reminder, private notes and board column
-- [x] Flows and auto-replies on and off, what's running, scheduled messages, reminders
+- [x] Rail with badges (a bar at the bottom on a phone), English and Hebrew, light and dark, wallpaper, phone layout
+- [x] Chats: search (chats, people, messages), All · Unread · Favorites · Groups · Needs reply · your own lists, archived, the whole right-click menu, new chat, new group, new contact · [c] picking several chats
+- [x] Locked chats: closed until you type the page's password, and closed again after 10 minutes; nothing else on the page mentions them
+- [x] Conversation: older messages, day lines, unread line, ticks, quotes, reactions, edited, forwarded, deleted, links and *formatting*, big emoji, albums, voice messages, files, stickers, polls, events, message boxes
+- [x] A message's menu, message info, picking several, search in a chat and going to a day
+- [x] Message box: `/` quick replies, mentions, emoji, formatting, drafts · polls, events, scheduling, message boxes · [c] sending, editing, deleting, reacting, starring, GIFs, new stickers, voice messages, camera, contact, location, link previews
+- [x] Photos: viewer with zoom and turning, and before sending: crop, turn, draw, text, HD, captions, several files
+- [x] Contact and group info: media, starred, notifications, disappearing messages, lock, block, report · [c] members and admins, invite link, group settings, requests to join, groups in common
+- [x] Status: updates by person, viewing with replies and reactions · [c] posting text, photos and videos, status privacy
+- [x] Channels: list, posts · [c] finding, following, creating, posting, reactions and views
+- [c] Communities: list, home, new community
+- [x] Calls: the list and a person's calls · [c] call links
+- [-] Talking and video calls: in Kestrel for Windows, or on the phone
+- [x] Starred messages
+- [x] AI: flow editor with try-out and templates, quick replies with files, message boxes, board and reminders, auto-replies, scheduled, Claude key and model, always on · [c] what Claude writes (needs a key)
 - [x] Agents: approvals, mode and send limit, address and token, webhooks, activity
-- [x] Settings: language, notifications, Claude key, where you're signed in, password, unlink
-- [x] English and Hebrew, light and dark, phone layout
-- [-] Calls, status, channels, communities, building flows: in Kestrel for Windows
-- [-] Locked chats: they don't show here at all
+- [x] Settings: profile, sign-ins and password, privacy and blocked contacts, chats, notifications, storage, AI, language, shortcuts, help · [c] changing the ones kept in your WhatsApp account

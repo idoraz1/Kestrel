@@ -37,6 +37,7 @@ mod sync;
 mod tools;
 mod wa;
 mod web;
+mod webmore;
 
 #[cfg(feature = "desktop")]
 mod emoji;

@@ -48,5 +48,5 @@ jobs:
             target
           key: ci-server-${{ hashFiles('Cargo.lock') }}
           restore-keys: ci-server-
-      - run: node --check web/app.js
+      - run: for f in web/*.js; do node --check "$f"; done
       - run: cargo test --locked --no-default-features --features server

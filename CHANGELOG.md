@@ -2,6 +2,23 @@
 
 What's new in Kestrel, for the people who use it. Versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+New:
+
+- **Kestrel in a browser now has nearly everything the Windows app has.** New there:
+  - Status, channels, communities, calls (the list and call links), starred messages, your own lists, and locked chats behind your password
+  - The full message box: emoji, stickers, GIFs, formatting, mentions, link previews, polls, events, location, photos from the camera, and editing photos before you send them
+  - Chat and group info: media, links and files, members and admins, invite links, group settings, notes and the board
+  - The flow editor with its try-out, quick replies with files, message boxes, the board, and auto-reply rules
+  - Claude: summaries, catching up, suggested replies, translating and rewriting
+  - Settings: profile, privacy, blocked contacts, chat colours and wallpaper, notifications, storage and keyboard shortcuts
+- Talking and video calls still need the Windows app or your phone
+
+Fixed:
+
+- With no Claude key, the AI buttons now say where to add one
+
 ## [0.2.0] - 2026-12-24
 
 New:

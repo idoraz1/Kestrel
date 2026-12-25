@@ -87,7 +87,8 @@ If you have a domain, [Caddy](https://caddyserver.com) does it with one line: `c
 ## Using it
 
 - **On your PC** you change flows, rules and notes in Kestrel as always. The server gets them within seconds. Messages that wait for your approval show up in both.
-- **In a browser** open the server's address: chats, search, files and voice messages, approvals, flows on and off, scheduled messages, reminders. On a phone, choose *Add to Home Screen* to have it like an app. Calls and building flows are only in Kestrel for Windows.
+- **In a browser** open the server's address: it has what the Windows app has, including status, channels, communities, the flow editor and your settings. On a phone, choose *Add to Home Screen* to have it like an app. Only talking and video calls need Kestrel for Windows or your phone.
+- **Locked chats** ask for the page's password before they show, and close again after 10 minutes.
 - **AI agents** can connect to the server the same way as to your PC: the page under **Agents** has its address and token. They follow the mode you chose there.
 - **Claude replies** in flows need an API key. The server gets yours only if you turn on *Let the server use my Claude key*, or enter one on its page.
 
